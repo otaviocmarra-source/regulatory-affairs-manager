@@ -7,7 +7,7 @@ from urllib.parse import urlencode, urlsplit
 import pandas as pd
 import streamlit as st
 
-from regulatory import auth, db
+from regulatory import auth, db, siwc
 from regulatory.icons import icon, navigation_styles
 
 
@@ -75,6 +75,14 @@ def navigate(route):
     st.query_params["pagina"] = route
 
 
+def chatgpt_sign_in_link():
+    settings = siwc.client()
+    if not settings:
+        return ""
+    return ('<a class="ram-siwc" href="/auth/openai" data-oai-siwc-button '
+            f'data-oai-siwc-button-client="{h(settings.client_id)}">Continuar com ChatGPT</a>')
+
+
 def navigation():
     current = st.query_params.get("pagina", "painel")
     if current not in NAV:
@@ -97,7 +105,7 @@ def navigation():
     render_html(
         f'<div class="ram-top"><span>{icon("grid_view")} Área regulatória <span class="ram-sep">/</span>'
         f'<b>{h(NAV[current][0])}</b></span><div class="ram-top-actions">'
-        f'<span class="ram-env"><span class="ram-dot"></span>{h(tag)}</span>'
+        f'<span class="ram-env"><span class="ram-dot"></span>{h(tag)}</span>{chatgpt_sign_in_link()}'
         f'<a class="ram-connect" href="?pagina=chatgpt">{icon("smart_toy")}Conectar ChatGPT / IA</a></div></div>'
     )
     if current != "assistente":

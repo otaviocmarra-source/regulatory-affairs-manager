@@ -4,6 +4,7 @@ import streamlit as st
 
 from regulatory import ai, assistant_agent as agent, assistant_provider as provider
 from regulatory import auth, db, documents, form_config as forms, forms_ui, lifecycle, ui
+from regulatory import siwc_controls, siwc_plan
 
 
 def connection(user):
@@ -128,11 +129,19 @@ def page(user):
         options = {row["id"]: f'{row["title"]} · {row["id"]}' for row in existing}
         current = left.selectbox("Conversas", options, index=list(options).index(selected) if selected else (0 if options else None),
                                  key="assistant_current_conversation", format_func=options.get, on_change=remember)
-    providers = ["Modo local", "OpenAI API"] if provider.get().secret else ["Modo local"]
+    providers = ["Modo local"]
+    if siwc_controls.available(user):
+        providers.insert(0, "Assinatura ChatGPT")
+    if provider.get().secret:
+        providers.append("OpenAI API")
     selection = st.selectbox("Provedor", providers)
+    model = None
     if selection == "OpenAI API":
         st.caption("Modelo configurado — " + provider.get().model)
         consent = st.checkbox("A entrada de texto é fictícia e autorizo esta chamada à OpenAI, que pode gerar custo no meu projeto.")
+    elif selection == "Assinatura ChatGPT":
+        model = siwc_controls.model_picker(user, "assistant")
+        consent = st.checkbox("O texto é fictício e autorizo o envio ao ChatGPT com meu plano.")
     else:
         consent = False
         st.caption("Sem envio externo. Exemplos: “Cadastre um fabricante”, “Mostre os prazos”, “Crie um evento denominado Reunião em 21/12/2026”.")
@@ -162,9 +171,15 @@ def page(user):
                 lifecycle.validate_upload(synthetic)
                 result = documents.extract(file.name, file.getvalue())
                 extracted.extend(location.text for location in result.locations)
-            if selection == "OpenAI API" and (not consent or files):
+            if selection != "Modo local" and (not consent or files):
                 raise ValueError("Confirme a autorização para texto fictício. Use o modo local para anexos.")
-            external = provider.interpret(user, command, agent.choices()) if selection == "OpenAI API" else None
+            if selection == "Assinatura ChatGPT" and not model:
+                raise ValueError("Consulte e selecione um modelo da sua assinatura primeiro.")
+            external = None
+            if selection == "OpenAI API":
+                external = provider.interpret(user, command, agent.choices())
+            elif selection == "Assinatura ChatGPT":
+                external = siwc_plan.interpret(user, model, command, agent.choices(), consent=consent)
             if current is None:
                 current = agent.start(user)
                 st.query_params["conversa"] = str(current)

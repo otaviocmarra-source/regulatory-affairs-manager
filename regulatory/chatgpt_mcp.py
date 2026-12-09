@@ -21,7 +21,7 @@ CALLBACK = "https://chatgpt.com/connector_platform_oauth_redirect"
 SCOPE = "regulatory:read"
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26")
 NO_STORE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff"}
-HTML_HEADERS = {**NO_STORE, "Content-Security-Policy":
+HTML_HEADERS = {**NO_STORE, "Referrer-Policy": "strict-origin", "Content-Security-Policy":
                 "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://chatgpt.com/connector_platform_oauth_redirect; base-uri 'none'; frame-ancestors 'none'"}
 TOOL_SCHEMES = [{"type": "oauth2", "scopes": [SCOPE]}]
 TOOLS = (
@@ -164,14 +164,14 @@ def consent_signature(token, params):
 def auth_page(content, status=200):
     return HTMLResponse(
         """<!doctype html><html lang="pt-BR"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Conectar ChatGPT</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Autorizar conector MCP</title>
 <style>
 body{background:#edf3f7;color:#17384c;font:16px system-ui;margin:0;padding:32px 16px}
 main{max-width:540px;margin:auto;border-radius:16px;padding:30px;background:white}
 label{display:block;margin:14px 0 4px}input:not([type=hidden]){padding:10px;width:95%;border:1px solid #78939b}
 button{border:1px solid #0a685f;background:#0a685f;color:white;padding:10px 14px;border-radius:8px;margin:15px 10px 0 0}
 button.secondary{background:white;color:#15394d}
-</style><main><p>Regulatory Affairs Manager</p><h1>Conectar ChatGPT</h1>""" + content + "</main></html>",
+</style><main><p>Regulatory Affairs Manager</p><h1>Autorizar conector MCP</h1>""" + content + "</main></html>",
         status_code=status, headers=HTML_HEADERS,
     )
 
@@ -226,12 +226,14 @@ async def authorize(request):
     if not enabled():
         return Response(status_code=404)
     if request.method == "GET":
+        if not request.query_params:
+            return RedirectResponse("/?pagina=chatgpt", status_code=303, headers=NO_STORE)
         if any(len(request.query_params.getlist(key)) != 1 for key in request.query_params):
             return oauth_error("invalid_request")
         data = dict(request.query_params)
     else:
         if request.headers.get("origin") != origin():
-            return Response(status_code=403)
+            return authorization_retry()
         try:
             data = await body(request)
         except ValueError:
@@ -252,8 +254,10 @@ async def authorize(request):
         result = RedirectResponse("/oauth/authorize?" + urlencode(params), 303, headers=NO_STORE)
         result.set_cookie(cookie_name, fresh, path="/", secure=origin().startswith("https://"), httponly=True, samesite="lax")
         return result
-    if not user or not hmac.compare_digest(data.get("confirmacao", ""), consent_signature(token, params)):
-        return Response(status_code=403)
+    confirmation = data.get("confirmacao", "")
+    if (not user or not re.fullmatch(r"[0-9a-f]{64}", confirmation)
+            or not hmac.compare_digest(confirmation, consent_signature(token, params))):
+        return authorization_retry()
     result = {"iss": origin(), "state": params["state"]}
     if action == "autorizar":
         result["code"] = await run_in_threadpool(issue_code, params, user)
@@ -262,6 +266,11 @@ async def authorize(request):
     else:
         return oauth_error("invalid_request")
     return RedirectResponse(CALLBACK + "?" + urlencode(result), 303, headers=NO_STORE)
+
+
+def authorization_retry():
+    return auth_page('<p>Esta solicitação não pôde ser confirmada. Reinicie a autorização no ChatGPT.</p>'
+                     '<p><a href="https://chatgpt.com/plugins">Abrir Plugins do ChatGPT</a></p>', status=403)
 
 
 def valid_grant(clause):

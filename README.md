@@ -71,6 +71,39 @@ Anexos ficam sob as permissões do aplicativo e as regras de autorização de ar
 
 ## Conectar ChatGPT
 
+### Entrar com ChatGPT e vincular um cadastro
+
+A OpenAI habilita clientes selecionados no programa [Sign in with ChatGPT](https://developers.openai.com/siwc/request-client-id).
+Em [OAuth apps](https://platform.openai.com/oauth-apps), registre o aplicativo, use
+`https://regulatory-affairs-manager.onrender.com/auth/openai/callback` como URL de
+redirecionamento e envie o aplicativo para aprovação. Se a opção não estiver disponível
+para a organização, solicite acesso pelo [formulário oficial](https://openai.com/form/sign-in-with-chatgpt-interest/).
+
+Configure `RAM_SIWC_CLIENT_ID` com o ID atribuído pela OpenAI no ambiente do Render.
+`RAM_SIWC_CLIENT_AUTH` aceita `none` (o padrão) ou `client_secret_basic`, conforme o
+registro do cliente. Use `RAM_SIWC_CLIENT_SECRET` no ambiente do servidor quando o
+método exigir segredo. A origem de produção é a do Render acima. Para testar com uma
+origem diferente, configure `RAM_SIWC_ORIGIN` e registre a URL de retorno correspondente.
+
+Para o primeiro vínculo, entre no cadastro existente do aplicativo e clique em
+**Continuar com ChatGPT** na barra superior. A autenticação ocorre na OpenAI. Depois,
+confirme o vínculo ao cadastro exibido. Nos acessos seguintes, o mesmo botão fica
+disponível na tela de login. Perfis, permissões e acesso a produtos continuam associados
+ao cadastro existente. A área **Conectar ChatGPT** permite desvincular a conta.
+
+### Uso da assinatura no Assistente Regulatório
+
+Peça autorização específica à OpenAI para usar o plano ChatGPT em um aplicativo
+hospedado. Ative `RAM_SIWC_PLAN_ENABLED=1` somente após a liberação do cliente para os
+escopos de uso do plano. A autorização do usuário é feita separadamente em **Conectar
+ChatGPT** e pode ser revogada nessa tela. O armazenamento criptografado usa a proteção
+`RAM_AI_MASTER_KEY` do servidor. Mantenha estável essa chave entre as atualizações.
+Este fluxo exige [créditos pós-limite desativados](https://chatgpt.com/settings/usage),
+consentimento por consulta e dados fictícios. O modelo propõe ações ao mesmo fluxo de
+revisão, confirmação e permissões que já protege as alterações no banco.
+
+### Conector MCP e demais opções
+
 O conector remoto MCP utiliza o fluxo oficial OAuth com PKCE. Em produção, o
 endereço é `https://regulatory-affairs-manager.onrender.com/mcp`. Para um teste
 local autenticado, defina `RAM_MCP_ORIGIN` com a origem sem barra final, por
@@ -84,10 +117,7 @@ da conta e registra a operação com data, usuário e conexão, sem guardar os a
 O limite inicial é de 60 consultas por hora, por conta.
 
 As ferramentas publicadas consultam produtos e prazos. Administradores também podem
-consultar a estrutura dos formulários. O conector não inclui conteúdo documental
-nem executa alterações. O uso da assinatura dentro do site depende da elegibilidade
-e do [registro de cliente no Sign in with ChatGPT](https://developers.openai.com/siwc/request-client-id).
-A API com chave tem faturamento separado e esta modalidade não é usada pelo conector.
+consultar a estrutura dos formulários. Essas ferramentas são somente de leitura.
 
 O **Assistente Regulatório IA** no site tem histórico por conta. O modo local
 interpreta pedidos comuns e cria propostas para cadastrar produtos, fabricantes,

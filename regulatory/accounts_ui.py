@@ -3,7 +3,7 @@ import time
 
 import streamlit as st
 
-from regulatory import auth, db, ui
+from regulatory import auth, db, siwc_web, ui
 
 
 def sign_in():
@@ -16,6 +16,8 @@ def sign_in():
         notice = st.session_state.pop("ram_auth_notice", "")
         if notice:
             st.success(notice)
+        if message := siwc_web.STATUS.get(st.query_params.get("siwc", "")):
+            st.info(message)
         if auth.needs_setup():
             if not os.environ.get("RAM_SETUP_TOKEN"):
                 st.info("A conta inicial será criada pelo administrador da implantação.")
@@ -59,6 +61,9 @@ def sign_in():
                 '<label class="ram-remember"><input name="manter" type="checkbox" value="1"> Manter conectado</label>'
                 '<button type="submit">Entrar</button></form>'
             )
+            sign_in_link = ui.chatgpt_sign_in_link()
+            if sign_in_link:
+                ui.render_html(sign_in_link)
     st.stop()
 
 

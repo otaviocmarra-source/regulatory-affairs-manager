@@ -248,7 +248,7 @@ def local_review(mode, instruction, sources, requirements_context=""):
     return points, limitations
 
 
-def ai_review(mode, instruction, sources, requirements_context, consent, actor_id):
+def ai_review(mode, instruction, sources, requirements_context, consent, actor_id, *, runner=None):
     legal = {f"RDC751-ANEXO2-C{n}": {
         "reference": f"RDC 751/2022 · Anexo II · Capítulo {n}",
         "scope": title, "items": list(items), "url": RDC_751,
@@ -268,23 +268,35 @@ def ai_review(mode, instruction, sources, requirements_context, consent, actor_i
     )
     inline = [
         {"name": f'Arquivo visual da versão {source["id"]}', "mime": source["mime"], "data": source["raw"]}
-        for source in sources if source["mime"] in ("application/pdf", "image/png", "image/jpeg", "image/webp")
+        for source in sources if runner is None and source["mime"] in ("application/pdf", "image/png", "image/jpeg", "image/webp")
     ]
-    result, name = ai.run(prompt, inline, consent=consent, synthetic=all(r["synthetic"] for r in sources),
-                          purpose="Revisão documental", actor_id=actor_id, schema=SCHEMA)
+    synthetic = bool(sources) and all(r["synthetic"] for r in sources)
+    if runner is None:
+        result, name = ai.run(prompt, inline, consent=consent, synthetic=synthetic,
+                              purpose="Revisão documental", actor_id=actor_id, schema=SCHEMA)
+    else:
+        format_prompt = "Retorne somente um objeto JSON conforme este esquema. " + json.dumps(SCHEMA, ensure_ascii=False)
+        result, name = runner(format_prompt + "\n" + prompt, consent=consent, synthetic=synthetic)
     mapping = {source["id"]: source for source in sources}
     points, ignored = [], 0
-    limitations = [value[:700] for value in result.get("limitations", [])[:20] if isinstance(value, str)]
-    for raw in result.get("points", [])[:50]:
+    raw_limits, raw_points = result.get("limitations", []), result.get("points", [])
+    if not isinstance(raw_limits, list) or not isinstance(raw_points, list):
+        raise ValueError("O modelo não retornou apontamentos em formato verificável.")
+    limitations = [value[:700] for value in raw_limits[:20] if isinstance(value, str)]
+    for raw in raw_points[:50]:
         if not isinstance(raw, dict) or raw.get("classification") not in CATEGORIES or raw.get("nature") not in NATURES:
             ignored += 1
             continue
         citations = []
         submitted = raw.get("evidence", [])
+        if not isinstance(submitted, list):
+            ignored += 1
+            continue
         for quoted in submitted:
             if not isinstance(quoted, dict):
                 continue
-            source = mapping.get(quoted.get("version_id"))
+            version_id = quoted.get("version_id")
+            source = mapping.get(version_id) if type(version_id) is int else None
             excerpt = quoted.get("excerpt", "")
             if not source or not isinstance(excerpt, str) or not 2 < len(excerpt) <= 2500:
                 continue
@@ -298,7 +310,8 @@ def ai_review(mode, instruction, sources, requirements_context, consent, actor_i
                 (not citations and raw["classification"] not in ("Não avaliado", "Informação pendente"))):
             ignored += 1
             continue
-        norm = legal.get(raw.get("norm"), {})
+        norm_id = raw.get("norm")
+        norm = legal.get(norm_id, {}) if isinstance(norm_id, str) else {}
         if raw["nature"] == "Obrigação normativa" and not norm:
             ignored += 1
             continue

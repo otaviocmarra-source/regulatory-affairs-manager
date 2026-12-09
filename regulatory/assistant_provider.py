@@ -71,6 +71,16 @@ def test_connection(actor):
     return settings.model
 
 
+def operation_prompt(operations):
+    return (
+        "Responda somente com um objeto JSON com as chaves operation, data e message. Use apenas uma operação da lista "
+        + json.dumps(operations, ensure_ascii=False)
+        + ". data deve conter somente os campos da operação escolhida. Não invente identificadores, datas, "
+          "informações legais ou campos. Quando faltar informação, use message para perguntar. "
+          "Você não executa operações. Somente o sistema propõe as ações para aprovação."
+    )
+
+
 def interpret(actor, text, operations):
     """Only a user-entered, explicitly authorized fictitious prompt is sent."""
     if len(text) > 5000:
@@ -88,14 +98,7 @@ def interpret(actor, text, operations):
         con.execute("""INSERT INTO ai_usage(provider, model, purpose, account_id, day, created_at)
                        VALUES ('openai', ?, 'Assistente Regulatório IA', ?, ?, ?)""",
                     (settings.model, actor.id, day, db.timestamp()))
-    instruction = (
-        "Responda com um objeto JSON com keys operation, data e message. Use apenas uma operação da lista "
-        + json.dumps(operations, ensure_ascii=False)
-        + ". data deve conter somente os campos da operação escolhida. Não invente identificadores, datas, "
-          "informações legais ou campos. Quando faltar informação, use message para perguntar. "
-          "Você não executa operações. Somente o sistema propõe as ações para aprovação."
-    )
-    reply = http("POST", "responses", settings, {"model": settings.model, "instructions": instruction, "input": text,
+    reply = http("POST", "responses", settings, {"model": settings.model, "instructions": operation_prompt(operations), "input": text,
                                                 "store": False, "max_output_tokens": 1000,
                                                 "text": {"format": {"type": "json_object"}}})
     parts = [part.get("text", "") for item in reply.get("output", []) for part in item.get("content", [])

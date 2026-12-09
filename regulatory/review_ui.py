@@ -1,9 +1,10 @@
 import json
 import os
+from functools import partial
 
 import streamlit as st
 
-from regulatory import ai, auth, db, review, ui
+from regulatory import ai, auth, db, review, siwc_controls, siwc_plan, ui
 from regulatory.export import FORMATS
 
 
@@ -62,17 +63,25 @@ def new_analysis(user):
     instruction = ui.draft_text("Instruções adicionais", f"revisao_{ident}", max_chars=2200,
                                placeholder="Indique o modelo, os pontos prioritários ou o termo a pesquisar.").strip()
     engines = ["Revisão local"] + (["Google Gemini · dados fictícios"] if ai.allowed() else [])
+    chatgpt = "Assinatura ChatGPT · dados fictícios"
+    if siwc_controls.available(user):
+        engines.append(chatgpt)
     simulation = "IA simulada · treinamento"
     if not auth.production_mode() and os.environ.get("RAM_TRAINING_SIMULATION") == "1":
         engines.append(simulation)
     engine = st.radio("Método de análise", engines, horizontal=True)
     consent = False
-    external = engine.startswith("Google Gemini")
+    gemini = engine.startswith("Google Gemini")
+    external = gemini or engine == chatgpt
+    plan_model = None
     if engine == simulation:
         st.info("Simulação com resultados locais e dados fictícios. Nenhuma chamada a um modelo externo é realizada.")
-    if external:
+    if gemini:
         st.warning("O Google pode usar os dados da faixa gratuita para melhorar seus produtos. Selecione somente arquivos fictícios.")
         consent = st.checkbox("Autorizo transmitir esta seleção fictícia ao Google Gemini.")
+    elif engine == chatgpt:
+        plan_model = siwc_controls.model_picker(user, "review")
+        consent = st.checkbox("Autorizo enviar apenas os trechos extraídos dos documentos fictícios selecionados ao ChatGPT.")
     analyst = user.name if user else st.text_input("Responsável pela análise", "Analista demonstrativo", max_chars=140).strip()
     if st.button("Executar revisão", type="primary"):
         try:
@@ -87,7 +96,7 @@ def new_analysis(user):
             if mode == review.MODES[8] and not instruction:
                 raise ValueError("Informe o termo a pesquisar.")
             with st.spinner("Analisando os documentos selecionados…"):
-                sources = review.load_sources(ident, selected, include_raw=external)
+                sources = review.load_sources(ident, selected, include_raw=gemini)
                 requirements = [] if not process else db.rows(
                     "SELECT title, due, notes FROM requirements WHERE process_id = ? ORDER BY id", (process["id"],)
                 )
@@ -99,7 +108,14 @@ def new_analysis(user):
                         limitations.insert(0, "Simulação para treinamento. Os resultados vêm das regras locais.")
                 else:
                     # Process notes may contain information outside the approved test uploads.
-                    points, limitations, engine_name = review.ai_review(mode, instruction, sources, "", consent, user.id if user else None)
+                    plan_runner = None
+                    if engine == chatgpt:
+                        if not plan_model:
+                            raise ValueError("Consulte e selecione um modelo da assinatura para executar a revisão.")
+                        plan_runner = partial(siwc_plan.run, user, plan_model, purpose="Revisão documental")
+                    points, limitations, engine_name = review.ai_review(
+                        mode, instruction, sources, "", consent, user.id if user else None, runner=plan_runner,
+                    )
                 if prior:
                     history_rows = db.rows(
                         "SELECT summary, status FROM analysis_points WHERE run_id = ? ORDER BY id", (prior["id"],)

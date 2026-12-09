@@ -554,3 +554,51 @@ CREATE TABLE IF NOT EXISTS assistant_audit (
     provider TEXT NOT NULL,
     recorded_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS siwc_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    issuer TEXT NOT NULL,
+    client_id TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    verified_email TEXT NOT NULL DEFAULT '',
+    linked_at TEXT NOT NULL,
+    UNIQUE (issuer, client_id, subject),
+    UNIQUE (issuer, client_id, account_id)
+);
+CREATE TABLE IF NOT EXISTS siwc_sessions (
+    token_hash TEXT PRIMARY KEY REFERENCES browser_sessions(token_hash) ON DELETE CASCADE,
+    link_id INTEGER NOT NULL REFERENCES siwc_links(id) ON DELETE CASCADE,
+    provider_sid TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS siwc_transactions (
+    state_hash TEXT PRIMARY KEY,
+    browser_hash TEXT NOT NULL,
+    session_hash TEXT,
+    account_id INTEGER REFERENCES accounts(id) ON DELETE CASCADE,
+    client_id TEXT NOT NULL,
+    mode TEXT NOT NULL CHECK (mode IN ('login', 'link', 'plan')),
+    verifier TEXT NOT NULL,
+    nonce TEXT NOT NULL,
+    expires_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_siwc_transactions_expiry ON siwc_transactions(expires_at);
+CREATE TABLE IF NOT EXISTS siwc_confirmations (
+    confirmation_hash TEXT PRIMARY KEY,
+    browser_hash TEXT NOT NULL,
+    session_hash TEXT NOT NULL,
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    client_id TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    verified_email TEXT NOT NULL,
+    provider_sid TEXT NOT NULL,
+    expires_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_siwc_confirmations_expiry ON siwc_confirmations(expires_at);
+CREATE TABLE IF NOT EXISTS siwc_plan_grants (
+    link_id INTEGER PRIMARY KEY REFERENCES siwc_links(id) ON DELETE CASCADE,
+    account_version INTEGER NOT NULL,
+    encrypted_tokens TEXT NOT NULL,
+    access_expires_at BIGINT NOT NULL,
+    created_at TEXT NOT NULL
+);

@@ -10,3 +10,4 @@ pypdfium2==5.15.2
 langdetect==1.0.9
 cryptography==49.0.0
 requests==2.34.2
+PyJWT==2.15.1

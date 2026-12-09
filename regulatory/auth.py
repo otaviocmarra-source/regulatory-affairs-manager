@@ -191,17 +191,21 @@ def resolve_session(token, *, now=None):
 
 def begin_session(user, *, now=None):
     current = int(time.time() if now is None else now)
-    token = secrets.token_urlsafe(32)
     with db.connect() as con:
-        con.execute(
-            "DELETE FROM browser_sessions WHERE issued <= ? OR last_seen <= ?",
-            (current - SESSION_LIMIT, current - IDLE_LIMIT),
-        )
-        con.execute(
-            """INSERT INTO browser_sessions(token_hash, account_id, account_version, issued, last_seen)
-               VALUES (?, ?, ?, ?, ?)""",
-            (token_digest(token), user.id, user.session_version, current, current),
-        )
+        return issue_session(con, user, current)
+
+
+def issue_session(con, user, current):
+    token = secrets.token_urlsafe(32)
+    con.execute(
+        "DELETE FROM browser_sessions WHERE issued <= ? OR last_seen <= ?",
+        (current - SESSION_LIMIT, current - IDLE_LIMIT),
+    )
+    con.execute(
+        """INSERT INTO browser_sessions(token_hash, account_id, account_version, issued, last_seen)
+           VALUES (?, ?, ?, ?, ?)""",
+        (token_digest(token), user.id, user.session_version, current, current),
+    )
     return token
 
 

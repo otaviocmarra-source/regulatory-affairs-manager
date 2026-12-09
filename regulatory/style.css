@@ -196,3 +196,26 @@
 .ram-connect:hover,.ram-connect:focus-visible {background:#084c48}
 .ram-assistant-float{position:fixed;right:clamp(12px,2vw,28px);bottom:20px;z-index:820;display:flex;align-items:center;gap:8px;background:#14384b;color:#fff!important;font-size:.83rem;font-weight:700;padding:11px 14px;border-radius:30px;text-decoration:none!important;box-shadow:0 2px 9px #14384b4d}
 .ram-assistant-float:hover,.ram-assistant-float:focus-visible{background:#0b625d}
+
+.ram-siwc, .ram-siwc:visited {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: .55rem .85rem;
+    border-radius: .6rem;
+    background: #111827;
+    color: #fff !important;
+    font-weight: 650;
+    text-decoration: none !important;
+}
+.ram-siwc:hover { background: #283548; }
+.ram-siwc:focus-visible, .ram-siwc-form button:focus-visible { outline: 3px solid #3581c4; outline-offset: 2px; }
+.ram-siwc-form { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; margin: .4rem 0; }
+.ram-siwc-form button {
+    border-radius: .5rem;
+    border: 1px solid #c9d4e0;
+    padding: .5rem .78rem;
+    color: #17283f;
+    background: white;
+    cursor: pointer;
+}

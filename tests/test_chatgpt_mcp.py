@@ -68,10 +68,17 @@ class ChatGPTConnectorTests(unittest.TestCase):
         headers = {"cookie": f"{auth.session_cookie_name()}={cookie}", "origin": mcp.origin()}
         consent = asyncio.run(mcp.authorize(request("GET", query=urlencode(payload), headers=headers)))
         self.assertIn("Autorizar consultas", consent.body.decode())
+        self.assertEqual(consent.headers["referrer-policy"], "strict-origin")
+        direct = asyncio.run(mcp.authorize(request("GET", "/oauth/authorize")))
+        self.assertEqual(direct.headers["location"], "/?pagina=chatgpt")
         approval = payload | {"acao": "autorizar", "confirmacao": mcp.consent_signature(cookie, payload)}
         forged = asyncio.run(mcp.authorize(request("POST", payload=approval | {"confirmacao": "invalid"},
                                                    headers=headers, media="application/x-www-form-urlencoded")))
         self.assertEqual(forged.status_code, 403)
+        cross_origin = asyncio.run(mcp.authorize(request("POST", payload=approval,
+                                                        headers=headers | {"origin": "null"},
+                                                        media="application/x-www-form-urlencoded")))
+        self.assertEqual(cross_origin.status_code, 403)
         accepted = asyncio.run(mcp.authorize(request("POST", payload=approval, headers=headers,
                                                      media="application/x-www-form-urlencoded")))
         parsed = parse_qs(urlsplit(accepted.headers["location"]).query)
