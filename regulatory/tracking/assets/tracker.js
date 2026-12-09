@@ -1108,7 +1108,7 @@ function indicatorSettings() {
           if (value === "") delete config.rules[group];
           else { rule.days = Number(value); config.rules[group] = rule; }
         },{min:1,max:3650}),
-        selector("Contagem",{corridos:"Dias corridos","segunda-sexta":"Segunda a sexta, sem feriados"},rule.calendar,value => {rule.calendar = value;}),
+        selector("Contagem",{corridos:"Dias corridos","segunda-sexta":"Segunda a sexta, sem calendário de feriados"},rule.calendar,value => {rule.calendar = value;}),
         input("Referência da regra","text",rule.reference,value => {rule.reference = value;},{maxlength:200}));
     }));
   }
@@ -1197,8 +1197,7 @@ function go() {
     sort = null;
     showArchive = false;
     gridRange = null;
-    document.body.classList.remove("menu-open");
-    q("#menu").setAttribute("aria-expanded","false");
+    setMenu(false);
     if (page === "calendar") {
       calendarTable = false;
       filters.year = filters.year || state?.meta.today.slice(0,4) || "";
@@ -1209,9 +1208,24 @@ function go() {
   }
 }
 
+function setMenu(open) {
+  document.body.classList.toggle("menu-open", open);
+  q("#menu").setAttribute("aria-expanded", String(open));
+}
 addEventListener("hashchange",go);
-q("#menu").addEventListener("click",() => {
-  q("#menu").setAttribute("aria-expanded",String(document.body.classList.toggle("menu-open")));
+q("#menu").addEventListener("click",() => setMenu(!document.body.classList.contains("menu-open")));
+q("#menu-dismiss").addEventListener("click",() => {
+  setMenu(false);
+  q("#menu").focus();
+});
+q("#navigation").addEventListener("click",event => {
+  if (event.target.closest("a")) setMenu(false);
+});
+addEventListener("keydown",event => {
+  if (event.key === "Escape" && document.body.classList.contains("menu-open")) {
+    setMenu(false);
+    q("#menu").focus();
+  }
 });
 q("#close-dialog").addEventListener("click",() => $dialog.close());
 q("#refresh").addEventListener("click",() => {
