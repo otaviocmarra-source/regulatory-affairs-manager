@@ -109,6 +109,21 @@ class LocalTests(unittest.TestCase):
         self.assertEqual(current["site"], "Endereço fictício atualizado")
         self.assertEqual(current["notes"], expected["notes"])
 
+    def test_first_product_and_manufacturer_are_saved_together(self):
+        with tempfile.TemporaryDirectory() as empty, patch.dict(os.environ, {"RAM_DB_PATH": str(Path(empty) / "test.db")}):
+            db.initialize(demo=False)
+            product = dict(code="AUDIT-01", name="Produto fictício", risk_class="IV", category="Teste",
+                           status="Em desenvolvimento", owner="", notes="")
+            manufacturer = dict(name="Fabricante fictício", country="Brasil", identifier="", site="", contact="", notes="")
+            with self.assertRaises(db.INTEGRITY_ERRORS):
+                db.save_product_with_manufacturer(product | {"risk_class": "Inválida"}, manufacturer)
+            self.assertEqual(db.rows("SELECT id FROM manufacturers"), [])
+            ident = db.save_product_with_manufacturer(product, manufacturer)
+            loaded = db.rows("SELECT p.id, m.name FROM products p JOIN manufacturers m ON m.id = p.manufacturer_id")
+            self.assertEqual(loaded, [{"id": ident, "name": manufacturer["name"]}])
+            with self.assertRaisesRegex(ValueError, "Já existe um fabricante"):
+                db.save_product_with_manufacturer(product | {"code": "AUDIT-02"}, manufacturer)
+
     def test_pdf_and_word_keep_zero_values(self):
         groups = {"Indicadores": ({"open": "Abertos", "missing": "Pendentes"}, [{"open": 0, "missing": ""}])}
         output = PdfReader(BytesIO(pdf("Relatório fictício", groups))).pages[0].extract_text()

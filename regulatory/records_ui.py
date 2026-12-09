@@ -80,9 +80,42 @@ def manufacturers():
                      "p.id", suffix="ORDER BY m.name, m.id")
 
 
+def first_product():
+    st.info("Cadastre o primeiro produto e seu fabricante no mesmo formulário.")
+    with st.form("first_product", clear_on_submit=False):
+        st.subheader("Novo produto")
+        left, right = st.columns(2)
+        code = left.text_input("Código interno *", max_chars=100).strip()
+        name = right.text_input("Nome comercial do dispositivo *", max_chars=240).strip()
+        risk = left.selectbox("Classe de risco *", ("III", "IV"))
+        category = right.text_input("Categoria *", max_chars=160).strip()
+        st.subheader("Fabricante legal")
+        left, right = st.columns(2)
+        maker = left.text_input("Razão social do fabricante *", max_chars=240).strip()
+        country = right.text_input("País *", max_chars=100).strip()
+        identifier = left.text_input("CNPJ ou código único ANVISA", max_chars=60).strip()
+        site = right.text_input("Endereço da unidade fabril", max_chars=500).strip()
+        if st.form_submit_button("Cadastrar produto e fabricante", type="primary"):
+            try:
+                product = dict(code=code, name=name, risk_class=risk, category=category,
+                               status="Em desenvolvimento", owner="", notes="")
+                manufacturer = dict(name=maker, country=country, identifier=identifier, site=site, contact="", notes="")
+                ui.required(product, ("code", "name", "category"))
+                ui.required(manufacturer, ("name", "country"))
+                db.save_product_with_manufacturer(product, manufacturer)
+            except ValueError as exc:
+                st.error(str(exc))
+            except db.INTEGRITY_ERRORS:
+                st.error("Confira se o código interno já está em uso. O fabricante e o produto não foram gravados.")
+            else:
+                ui.flash("Produto e fabricante cadastrados.")
+
+
 def products(can_edit, admin, account_name):
     ui.heading("Produtos e fabricantes", "Mantenha o portfólio de classes III e IV e os dados dos estabelecimentos fabris.")
     makers = manufacturers()
+    if admin:
+        open_prerequisite("produtos", "+ Novo produto", product_tabs="Produtos")
     products_tab, manufacturers_tab = ui.tab_group(
         ["Produtos", "Fabricantes"], key="product_tabs",
         default="Fabricantes" if admin and not makers else "Produtos",
@@ -97,8 +130,7 @@ def products(can_edit, admin, account_name):
         if can_edit:
             if not makers:
                 if admin:
-                    st.info("Cadastre um fabricante para vincular o primeiro produto.")
-                    open_prerequisite("produtos", "Cadastrar fabricante", product_tabs="Fabricantes")
+                    first_product()
                 else:
                     st.info("Solicite ao administrador acesso a um produto para editar seu cadastro.")
             else:

@@ -165,7 +165,7 @@ def save_into(con, table, record, record_id=None, *, expected=None):
 
 def save(table, record, record_id=None, *, expected=None):
     with connect() as con:
-        lock_write(con, f"record:{table}:{record_id}")
+        lock_write(con, "manufacturer_registry" if table == "manufacturers" else f"record:{table}:{record_id}")
         if table == "activities" and record["process_id"]:
             valid = con.execute(
                 """SELECT 1 FROM projects p JOIN processes pr ON pr.product_id = p.product_id
@@ -181,6 +181,20 @@ def save(table, record, record_id=None, *, expected=None):
             if not version or version["product_id"] != record["product_id"] or version["kind"] != "Rotulagem":
                 raise ValueError("Vincule uma versão de rotulagem do produto selecionado.")
         return save_into(con, table, record, record_id, expected=expected)
+
+
+def save_product_with_manufacturer(product, manufacturer):
+    with connect() as con:
+        lock_write(con, "manufacturer_registry")
+        existing = con.execute(
+            """SELECT 1 FROM manufacturers m WHERE NOT EXISTS (
+                SELECT 1 FROM removed_records rm WHERE rm.entity = 'manufacturers' AND rm.record_id = m.id
+            ) LIMIT 1"""
+        ).fetchone()
+        if existing:
+            raise ValueError("Já existe um fabricante ativo. Reabra o cadastro de produtos e selecione o fabricante.")
+        manufacturer_id = save_into(con, "manufacturers", manufacturer)
+        return save_into(con, "products", {**product, "manufacturer_id": manufacturer_id})
 
 
 VERSION_QUERY = """
