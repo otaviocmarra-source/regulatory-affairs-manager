@@ -1,4 +1,4 @@
-export default function ({ parentElement, data, setTriggerValue }) {
+export default function ({ parentElement, data, setStateValue }) {
     const list = parentElement.querySelector("ol");
     const rows = data?.rows || [];
     list.replaceChildren();
@@ -8,7 +8,7 @@ export default function ({ parentElement, data, setTriggerValue }) {
         if (from === to || from < 0 || to < 0 || to >= rows.length) return;
         const next = [...rows];
         next.splice(to, 0, next.splice(from, 1)[0]);
-        setTriggerValue("order", next.map(row => row.id));
+        setStateValue("order", next.map(row => row.id));
     }
 
     rows.forEach((row, index) => {

@@ -61,11 +61,6 @@ def editor(module, labels, base_key, actor):
     with contents:
         if items:
             by_id = {item["id"]: item for item in items}
-            with st.expander("Reorganizar por arraste ou setas"):
-                st.caption("Segure um critério e mova-o para a posição desejada. As setas também alteram a ordem.")
-                order = ORDER(key=f"{key}_ordenar", data={"rows": items}, on_order_change=lambda: None).order
-                if order and len(order) == len(items) and set(order) == set(by_id):
-                    items[:] = [by_id[ident] for ident in order]
             selected = st.selectbox("Critério ou seção", list(by_id), index=list(by_id).index(draft["focus"]) if draft["focus"] in by_id else 0,
                                     format_func=lambda ident: by_id[ident]["title"] + (" · Inativo" if not by_id[ident]["active"] else ""),
                                     key=f'{key}_selector_{len(items)}')
@@ -113,6 +108,16 @@ def editor(module, labels, base_key, actor):
                     item["default"] = st.text_input(label, str(previous), max_chars=1000, key=f"{field_key}_default_{kind}") or None
                 else:
                     item["default"] = None
+            with st.expander("Reorganizar por arraste ou setas", key=f"{key}_order_panel", on_change="rerun"):
+                st.caption("Segure um critério e mova-o para a posição desejada. As setas também alteram a ordem.")
+                order_key = f"{key}_ordenar"
+
+                def apply_order():
+                    order = st.session_state.get(order_key, {}).get("order", [])
+                    if len(order) == len(items) and set(order) == set(by_id):
+                        items[:] = [by_id[ident] for ident in order]
+
+                ORDER(key=order_key, data={"rows": items}, default={"order": []}, on_order_change=apply_order)
         else:
             st.info("Adicione um critério ou uma seção para personalizar este formulário.")
         with st.expander("Prévia da estrutura"):
