@@ -5,7 +5,7 @@ import psycopg
 import streamlit as st
 
 from regulatory import accounts_ui, ai, assistant_ui, auth, chatgpt_ui, communications_ui, db, documents_ui, forms_ui
-from regulatory import lifecycle_ui, page_editor_ui, projects_ui, records_ui, review_ui, supervisor_ui, training_ui, ui
+from regulatory import lifecycle_ui, page_editor_ui, projects_ui, records_ui, review_ui, supervisor_ui, training_ui, ui, visual_view
 
 st.set_page_config(page_title="Regulatory Affairs Manager", page_icon="⚕️",
                    layout="wide", initial_sidebar_state="auto")
@@ -69,56 +69,60 @@ if ui.SUPERVISOR_MODE.get():
     st.divider()
 ui.HEADING_OVERRIDE.set(ui.PAGE_NAMES.get().get(route, {}))
 
-if route == "painel":
-    ui.dashboard(can_edit)
-elif route == "produtos":
-    records_ui.products(can_edit, admin, name)
-elif route == "processos":
-    records_ui.processes(can_edit)
-elif route == "projetos":
-    projects_ui.page(can_edit)
-elif route == "prazos":
-    records_ui.requirements(can_edit)
-elif route == "supervisor" and user:
-    supervisor_ui.page(user)
-elif route == "configuracoes":
-    records_ui.settings()
-elif route == "chatgpt":
-    chatgpt_ui.page(user)
-elif route == "assistente":
-    assistant_ui.page(user)
-elif route == "documentos":
-    documents_ui.documents(can_edit, name)
-elif route == "dossies":
-    documents_ui.dossiers(can_edit, can_review, name)
-elif route == "comparacao":
-    documents_ui.comparison(can_edit or can_review, can_review, name)
-elif route == "revisao":
-    review_ui.page(can_edit or can_review, can_review, user)
-elif route == "comunicacao":
-    communications_ui.page(can_edit, can_review, user)
-elif route == "dados" and admin:
-    lifecycle_ui.administration(user)
-elif route == "ia" and admin:
-    ai.administration()
-elif route == "rotulagem":
-    records_ui.labels(can_edit, can_review, name)
-elif route == "cbpf":
-    records_ui.certificates(admin)
-elif route == "legislacao":
-    records_ui.laws(admin)
-elif route == "conta" and user:
-    accounts_ui.account(user)
-elif route == "acessos" and user:
-    accounts_ui.administration(user)
-elif route == "ajuda":
-    training_ui.page(user)
-elif route in {"relatorios", "status_report"}:
-    from regulatory import reports_ui
-    if route == "status_report":
-        reports_ui.status_report()
-    else:
-        reports_ui.page()
+def render_page():
+    if route == "painel":
+        ui.dashboard(can_edit)
+    elif route == "produtos":
+        records_ui.products(can_edit, admin, name)
+    elif route == "processos":
+        records_ui.processes(can_edit)
+    elif route == "projetos":
+        projects_ui.page(can_edit)
+    elif route == "prazos":
+        records_ui.requirements(can_edit)
+    elif route == "supervisor" and user:
+        supervisor_ui.page(user)
+    elif route == "configuracoes":
+        records_ui.settings()
+    elif route == "chatgpt":
+        chatgpt_ui.page(user)
+    elif route == "assistente":
+        assistant_ui.page(user)
+    elif route == "documentos":
+        documents_ui.documents(can_edit, name)
+    elif route == "dossies":
+        documents_ui.dossiers(can_edit, can_review, name)
+    elif route == "comparacao":
+        documents_ui.comparison(can_edit or can_review, can_review, name)
+    elif route == "revisao":
+        review_ui.page(can_edit or can_review, can_review, user)
+    elif route == "comunicacao":
+        communications_ui.page(can_edit, can_review, user)
+    elif route == "dados" and admin:
+        lifecycle_ui.administration(user)
+    elif route == "ia" and admin:
+        ai.administration()
+    elif route == "rotulagem":
+        records_ui.labels(can_edit, can_review, name)
+    elif route == "cbpf":
+        records_ui.certificates(admin)
+    elif route == "legislacao":
+        records_ui.laws(admin)
+    elif route == "conta" and user:
+        accounts_ui.account(user)
+    elif route == "acessos" and user:
+        accounts_ui.administration(user)
+    elif route == "ajuda":
+        training_ui.page(user)
+    elif route in {"relatorios", "status_report"}:
+        from regulatory import reports_ui
+        if route == "status_report":
+            reports_ui.status_report()
+        else:
+            reports_ui.page()
+
+
+visual_view.page(route, render_page)
 
 if edit_tools is not None:
     with edit_tools:

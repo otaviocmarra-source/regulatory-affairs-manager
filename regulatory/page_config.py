@@ -75,6 +75,8 @@ def publish(route, initial, values, actor, restore=None):
                 raise ValueError("Versão indisponível.")
             values = chosen.values
         result = validate(values)
+        if "visual" in previous.values:
+            result["visual"] = previous.values["visual"]
         if result == previous.values:
             raise ValueError("A apresentação permanece igual à versão publicada.")
         revision = previous.revision + 1

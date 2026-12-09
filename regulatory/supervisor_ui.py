@@ -61,7 +61,7 @@ def page(user):
     with editor:
         routes = tuple(route for route in ui.NAV if route != "supervisor")
         route = st.selectbox("Página para editar", routes, format_func=ui.page_name)
-        st.link_button("Abrir editor na página", "?" + urlencode({"pagina": route, "editar": "1"}), type="primary")
+        st.link_button("Abrir editor na página", "/modo-supervisor?" + urlencode({"pagina": route}), type="primary")
         st.caption("O editor reúne títulos, menu, campos, atributos, quadros, tabelas, referências, opções e obrigatoriedade dos formulários disponíveis.")
         st.link_button("Atributos ANVISA e cadastros mestres", "?pagina=configuracoes&settings_tabs=Gest%C3%A3o+de+Atributos+e+Cadastros+Mestres")
         st.link_button("Editar com o Assistente Regulatório", "?pagina=assistente&origem=supervisor")

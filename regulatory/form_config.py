@@ -464,7 +464,7 @@ def save_values(con, module, record_id, submission):
         core = dict(row) if row else {}
     for item in schema.items:
         ident, kind = item["id"], item["kind"]
-        if not item["active"] or kind in LAYOUTS or kind == "calculated":
+        if not item["active"] or item.get("concealed") or kind in LAYOUTS or kind == "calculated":
             continue
         existing = values.get(ident)
         try:

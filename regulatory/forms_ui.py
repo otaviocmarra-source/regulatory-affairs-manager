@@ -374,26 +374,58 @@ def render(module, layout, previous, prefix, read_only=False, proposed=None, rec
             return nullcontext()
         return st.container(key=f'ram_form_style_{color}_{align}_{prefix}_{item["id"]}')
 
+    def draw_widget(item, column):
+        ident = item["id"]
+        value = previous.fields.get(ident, item["default"])
+        if ident in proposed:
+            try:
+                value = config.clean_value(item, proposed[ident])
+            except ValueError:
+                column.caption("Confira o valor extraído para " + item["title"] + ".")
+        with column, presentation(item):
+            new = widget(item, value, f"{prefix}_{ident}", read_only or item.get("locked", False), links, numbers, module, record_id)
+        results[ident] = new
+        if item["kind"] == "number":
+            numbers[ident] = new
+
+    def columns(widths):
+        if sum(widths) < 100:
+            widths = [*widths, 100 - sum(widths)]
+        return st.columns(widths) if len(widths) > 1 else (st.container(),)
+
     def draw():
-        if not pending:
-            return
-        sizes = [item["width"] for item in pending]
-        if sum(sizes) < 100:
-            sizes.append(100 - sum(sizes))
-        for column, item in zip(st.columns(sizes) if len(sizes) > 1 else (st.container(),), pending):
-            ident = item["id"]
-            value = previous.fields.get(ident, item["default"])
-            if ident in proposed:
-                try:
-                    value = config.clean_value(item, proposed[ident])
-                except ValueError:
-                    column.caption("Confira o valor extraído para " + item["title"] + ".")
-            with column, presentation(item):
-                new = widget(item, value, f"{prefix}_{ident}", read_only or item.get("locked", False), links, numbers, module, record_id)
-            results[ident] = new
-            if item["kind"] == "number":
-                numbers[ident] = new
-        pending.clear()
+        if pending:
+            for column, item in zip(columns([item["width"] for item in pending]), pending):
+                draw_widget(item, column)
+            pending.clear()
+
+    if any("canvas_parent" in item for item in active):
+        from regulatory import visual_view
+
+        def branch(nodes):
+            for row in visual_view.sections(nodes):
+                for column, item in zip(columns([item["style"]["width"] for item in row]), row):
+                    with column:
+                        extra = ui.h(item.get("help", ""))
+                        title = ui.h(item["title"])
+                        style = visual_view.presentation(item["style"])
+                        if item["kind"] in config.LAYOUTS:
+                            with st.container(border=item["kind"] == "group" or item["style"]["border"]):
+                                ui.render_html(f'<header class="ram-visual-box" style="{style}"><h3>{title}</h3><p>{extra}</p></header>')
+                                branch(item["children"])
+                        else:
+                            key = f'ram_visual_field_{prefix}_{item["id"]}'
+                            field = st.container(key=key, border=item["style"]["border"])
+                            if any(item["style"].get(prop) != default for prop, default in
+                                   (("color", "default"), ("background", "default"), ("font", "interface"),
+                                    ("align", "left"), ("bold", False), ("height", 0), ("size", 0))):
+                                selector = ".st-key-" + re.sub(r"[^a-zA-Z0-9_-]", "-", key)
+                                ui.render_html(f'<style>{selector}{{{style};border-radius:.6rem}}'
+                                               f'{selector} [data-testid="stWidgetLabel"] p'
+                                               '{font-family:inherit;font-size:inherit;color:inherit;font-weight:inherit}</style>')
+                            draw_widget(item, field)
+        branch(visual_view.form_tree(active))
+        return config.Submission(layout.revision, previous.revision, results, ui.SCOPE.get())
 
     for item in active:
         if item["kind"] in config.LAYOUTS:
@@ -476,4 +508,4 @@ def widget(item, value, key, read_only, links, numbers, module, record_id):
 
 def aliases(layout):
     return {item["id"]: item["title"] for item in layout.items
-            if item["active"] and item["kind"] not in {*config.LAYOUTS, "calculated", "reference", "attachment", "table"}}
+            if item["active"] and not item.get("concealed") and item["kind"] not in {*config.LAYOUTS, "calculated", "reference", "attachment", "table"}}
