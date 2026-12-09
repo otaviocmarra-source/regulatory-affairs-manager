@@ -8,6 +8,7 @@ import math
 import operator
 from pathlib import PurePath
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from regulatory import auth, db, lifecycle
 
@@ -25,6 +26,8 @@ LAYOUTS = {"section": "Seção", "group": "Quadro"}
 CONDITION_FIELDS = {"status": "Situação ou status", "risk_class": "Classe de risco", "market": "Mercado"}
 BUILTIN_RULES = {"products": {"registration_number": "Número do registro ANVISA"}}
 WIDTHS = (33, 50, 100)
+FIELD_COLORS = {"padrao": "Padrão", "petroleo": "Azul-petróleo", "grafite": "Grafite"}
+FIELD_ALIGNMENTS = {"left": "Esquerda", "center": "Centralizado"}
 LIMIT = 60
 ATTACHMENT_MAX = 5 * 1024 * 1024
 ATTACHMENT_TYPES = {"pdf", "docx", "xlsx", "png", "jpg", "jpeg", "txt"}
@@ -35,12 +38,19 @@ REFERENCES = {
     "projects": ("Projetos", "t.name", "projects t", "t.id", "t.product_id"),
     "anvisa_holders": ("Detentores de registro", "h.name", "anvisa_holders h", "h.id", None),
 }
+REFERENCE_DISPLAYS = {
+    "products": {"code": ("Código interno", "p.code")},
+    "manufacturers": {"identifier": ("Identificação do fabricante", "m.identifier"), "country": ("País", "m.country")},
+    "processes": {"process_number": ("Número do processo", "pr.process_number"), "registration": ("Registro", "pr.registration")},
+    "anvisa_holders": {"cnpj": ("CNPJ do detentor", "h.cnpj"), "afe": ("AFE do detentor", "h.afe")},
+}
 BUILTINS = {module: set(db.TABLES.get(module, ())) for module in MODULES}
 BUILTINS["calendar_events"] = {"product_id", "title", "due", "owner", "notes"}
 BUILTINS["products"].update({
     "holder_id", "technical_name_id", "registration_status_id", "registration_number", "process_number",
     "valid_from", "valid_until", "official_url", "models", "ifu_dispatches",
 })
+CORE_REORDERABLE = {"manufacturers", "processes", "requirements", "certificates", "projects", "activities", "calendar_events"}
 OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv}
 
 
@@ -50,6 +60,7 @@ class Structure:
     items: list
     titles: dict
     rules: dict = field(default_factory=dict)
+    order: list = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -92,7 +103,7 @@ def load_from(con, module, revision=None):
     if not row:
         return Structure(0, [], {})
     data = json.loads(row["structure"])
-    return Structure(row["revision"], data["items"], data["titles"], data.get("rules", {}))
+    return Structure(row["revision"], data["items"], data["titles"], data.get("rules", {}), data.get("order", []))
 
 
 def structure(module, revision=None):
@@ -110,7 +121,24 @@ def stored(con, module, record_id):
 
 def open_record(module, record_id):
     with db.connect() as con:
-        return load_from(con, module), stored(con, module, record_id)
+        layout, saved = load_from(con, module), stored(con, module, record_id)
+        return layout, Values(saved.revision, project_tables(con, module, layout, saved), saved.origins)
+
+
+def project_tables(con, module, layout, saved):
+    values = saved.fields.copy()
+    versions = None
+    for item in layout.items:
+        ident = item["id"]
+        revision = saved.origins.get(ident)
+        if not item["active"] or item["kind"] != "table" or blank(values.get(ident)) or revision in {None, layout.revision}:
+            continue
+        if versions is None:
+            versions = version_items(con, module)
+        previous = versions.get(revision, {}).get(ident)
+        if previous and previous["kind"] == "table":
+            values[ident] = table_transition(previous, item, values[ident])
+    return values
 
 
 def blank(value):
@@ -248,6 +276,8 @@ def specification(module, items, titles, rules=None):
             raise ValueError("Use títulos entre 1 e 100 caracteres e mantenha os critérios distintos.")
         if not isinstance(item.get("help", ""), str) or len(item.get("help", "")) > 350:
             raise ValueError("Use textos explicativos de até 350 caracteres.")
+        if item.get("color", "padrao") not in FIELD_COLORS or item.get("alignment", "left") not in FIELD_ALIGNMENTS:
+            raise ValueError("Escolha uma cor e um alinhamento disponíveis.")
         known_ids.add(item["id"])
         if item["active"] and kind not in LAYOUTS:
             if title.casefold() in active_names:
@@ -262,7 +292,7 @@ def specification(module, items, titles, rules=None):
             options = item["options"]
             if not 1 <= len(options) <= (12 if kind == "table" else 80) or len(set(option.casefold() for option in options)) != len(options):
                 raise ValueError(f'Informe opções distintas para {title}.')
-        if kind == "reference" and item["target"] not in REFERENCES:
+        if kind == "reference" and (item["target"] not in REFERENCES or item.get("display", "label") not in reference_displays(item["target"])):
             raise ValueError(f'Selecione o cadastro de origem de {title}.')
         if kind == "calculated" and item["active"]:
             formula_tree(item, numbers)
@@ -277,7 +307,7 @@ def specification(module, items, titles, rules=None):
         validate_condition(module, rule.get("required_if"))
 
 
-def publish(module, items, titles, expected_revision, actor, *, restore=None, connection=None, rules=None):
+def publish(module, items, titles, expected_revision, actor, *, restore=None, connection=None, rules=None, order=None):
     with (db.connect() if connection is None else nullcontext(connection)) as con:
         if connection is None or isinstance(con, db.PostgresConnection):
             db.lock_write(con, f"form_schema:{module}")
@@ -290,18 +320,28 @@ def publish(module, items, titles, expected_revision, actor, *, restore=None, co
         if previous.revision != expected_revision:
             raise ValueError("Outra pessoa publicou uma configuração. Reabra o editor para conferir a versão atual.")
         rules = previous.rules if rules is None else rules
+        order = previous.order if order is None else order
         if restore is not None:
             chosen = load_from(con, module, restore)
             if restore and not chosen.revision:
                 raise ValueError("Versão indisponível.")
-            items, titles, rules = chosen.items, chosen.titles, chosen.rules
+            items, titles, rules, order = chosen.items, chosen.titles, chosen.rules, chosen.order
         specification(module, items, titles, rules)
+        if not isinstance(order, list) or (order and (module not in CORE_REORDERABLE or
+                not all(isinstance(key, str) and key in BUILTINS[module] for key in order) or len(set(order)) != len(order))):
+            raise ValueError("A ordem dos campos de origem é inválida para este formulário.")
+        versions = version_items(con, module)
+        if restore is None:
+            for item in items:
+                if item["kind"] != "table":
+                    item.pop("column_ids", None)
+                    continue
+                prior = next((entries[item["id"]] for entries in reversed(list(versions.values()))
+                              if item["id"] in entries and entries[item["id"]]["kind"] == "table"), None)
+                item["column_ids"] = next_columns(prior, item)
         new_items = {item["id"]: item for item in items}
         # Field types are traced back through revisions so a temporarily inactive or restored criterion
         # cannot turn an old attachment or record ID into an unrelated value.
-        versions = {}
-        for row in con.execute("SELECT revision, structure FROM form_versions WHERE module = ?", (module,)):
-            versions[row["revision"]] = {item["id"]: item for item in json.loads(row["structure"])["items"]}
         incompatible = {}
         for entry in con.execute("SELECT origins, values_json FROM form_values WHERE module = ?", (module,)):
             values = json.loads(entry["values_json"])
@@ -310,7 +350,8 @@ def publish(module, items, titles, expected_revision, actor, *, restore=None, co
                 value = values.get(ident)
                 if not item["active"] or blank(value) or item["kind"] in LAYOUTS:
                     continue
-                original = versions.get(origins.get(ident), {}).get(ident)
+                revision = origins.get(ident)
+                original = versions.get(revision, {}).get(ident)
                 try:
                     transition(original, item, value)
                 except ValueError:
@@ -318,13 +359,23 @@ def publish(module, items, titles, expected_revision, actor, *, restore=None, co
         if incompatible:
             detail = ", ".join(f"{title} ({count})" for title, count in incompatible.items())
             raise ValueError("A configuração é incompatível com valores salvos nos critérios: " + detail + ".")
-        if previous.items == items and previous.titles == titles and previous.rules == rules:
+        if previous.items == items and previous.titles == titles and previous.rules == rules and previous.order == order:
             raise ValueError("A estrutura permanece igual à versão publicada.")
         con.execute("""INSERT INTO form_versions(module, revision, structure, actor, changed_at, restored_from)
                        VALUES (?, ?, ?, ?, ?, ?)""",
-                    (module, previous.revision + 1, json.dumps({"items": items, "titles": titles, "rules": rules}, ensure_ascii=False),
+                    (module, previous.revision + 1, json.dumps({"items": items, "titles": titles, "rules": rules, "order": order}, ensure_ascii=False),
                      actor.name if actor else "Administração local", db.timestamp(), restore))
         return previous.revision + 1
+
+
+def ordered_fields(fields, order):
+    positions = {key: index for index, key in enumerate(order)}
+    return sorted(fields, key=lambda field: positions.get(field[0], len(positions)))
+
+
+def version_items(con, module):
+    return {row["revision"]: {item["id"]: item for item in json.loads(row["structure"])["items"]}
+            for row in con.execute("SELECT revision, structure FROM form_versions WHERE module=? ORDER BY revision", (module,))}
 
 
 def transition(old, item, value):
@@ -333,14 +384,41 @@ def transition(old, item, value):
     if old and item["kind"] == "reference" and old["target"] != item["target"]:
         raise ValueError("A origem do vínculo não pode ser alterada com valores existentes.")
     if old and old["kind"] == item["kind"] == "table":
-        positions = {name.casefold(): index for index, name in enumerate(old["options"])}
-        if any(name.casefold() in positions and positions[name.casefold()] != index
-               for index, name in enumerate(item["options"])):
-            raise ValueError("As colunas com dados guardados não podem trocar de posição.")
+        value = table_transition(old, item, value)
     return clean_value(item, value)
 
 
-def linked_records(con, target, scope):
+def column_ids(item):
+    return item.get("column_ids") or [f'{item["id"]}:{index}' for index in range(len(item["options"]))]
+
+
+def next_columns(previous, item):
+    if previous is None:
+        return [uuid4().hex for _ in item["options"]]
+    source = {name.casefold(): ident for name, ident in zip(previous["options"], column_ids(previous))}
+    ordered = [source.get(name.casefold()) for name in item["options"]]
+    # A replacement name at the same unclaimed position is a rename. Existing names retain their data when moved.
+    if len(source) == len(ordered):
+        claimed = set(ordered) - {None}
+        ordered = [existing if selected is None and existing not in claimed else selected
+                   for selected, existing in zip(ordered, column_ids(previous))]
+    return [ident or uuid4().hex for ident in ordered]
+
+
+def table_transition(old, item, rows):
+    source = {ident: index for index, ident in enumerate(column_ids(old))}
+    order = [source.get(ident) for ident in column_ids(item)]
+    removed = set(source.values()) - set(order)
+    if any(any(row[index].strip() for index in removed) for row in rows):
+        raise ValueError("Remova apenas colunas sem dados ou inative a tabela para preservar seu histórico.")
+    return [[row[index] if index is not None else "" for index in order] for row in rows]
+
+
+def reference_displays(target):
+    return {"label": ("Nome ou assunto", REFERENCES[target][1])} | REFERENCE_DISPLAYS.get(target, {})
+
+
+def linked_records(con, target, scope, display="label"):
     _, name, source, identity, product = REFERENCES[target]
     where, parameters = "1 = 1", ()
     if scope is not None:
@@ -357,14 +435,16 @@ def linked_records(con, target, scope):
     active = f"NOT EXISTS (SELECT 1 FROM removed_records WHERE entity = '{target}' AND record_id = {identity})"
     if product and target != "products":
         active += f" AND NOT EXISTS (SELECT 1 FROM removed_records WHERE entity = 'products' AND record_id = {product})"
+    _, column = reference_displays(target).get(display, reference_displays(target)["label"])
+    presentation = name if column == name else f"COALESCE(NULLIF({column}, ''), {name})"
     return [dict(row) for row in con.execute(
-        f"SELECT {identity} AS id, {name} AS label FROM {source} WHERE {where} AND {active} ORDER BY label, id", parameters
+        f"SELECT {identity} AS id, {presentation} AS label FROM {source} WHERE {where} AND {active} ORDER BY label, id", parameters
     )]
 
 
-def references(target, scope):
+def references(target, scope, display="label"):
     with db.connect() as con:
-        return linked_records(con, target, scope)
+        return linked_records(con, target, scope, display)
 
 
 def save_values(con, module, record_id, submission):
@@ -376,7 +456,7 @@ def save_values(con, module, record_id, submission):
     prior = stored(con, module, record_id)
     if schema.revision != submission.schema_revision or prior.revision != submission.record_revision:
         raise ValueError("A configuração ou os valores foram atualizados. Reabra o cadastro antes de salvar.")
-    values = prior.fields.copy()
+    values = project_tables(con, module, schema, prior)
     origins = prior.origins.copy()
     core = {}
     if any(item.get("required_if") for item in schema.items):

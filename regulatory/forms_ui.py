@@ -1,4 +1,5 @@
 """Form layout editor and widgets shared by the operational modules."""
+from contextlib import nullcontext
 from contextvars import ContextVar
 from copy import deepcopy
 from datetime import date
@@ -206,6 +207,8 @@ def layout_editor(module, labels, base_key, actor, *, inline=False):
                     item["target"] = st.selectbox("Cadastro de origem", targets,
                                                   index=targets.index(item["target"]) if item["target"] in targets else 0,
                                                   format_func=lambda value: config.REFERENCES[value][0], key=f"{field_key}_target")
+                    if item.get("display", "label") not in config.reference_displays(item["target"]):
+                        item.pop("display", None)
                 if kind == "calculated":
                     item["formula"] = st.text_input("Fórmula", item["formula"], max_chars=180, key=f"{field_key}_formula")
                     codes = [f'{other["title"]} = {other["id"]}' for other in items if other["kind"] == "number" and other["active"]]
@@ -329,6 +332,11 @@ def open_editor(module, labels, key):
     if module not in config.MODULES:
         return
     actor = ACTOR.get()
+    if ui.SUPERVISOR_MODE.get():
+        if labels:
+            st.session_state[f"ram_supervisor_labels_{module}"] = labels
+        ui.insert_control(module)
+        return
     if actor and not actor.can_admin or actor is None and auth.enabled():
         return
     _, action = st.columns([3, 2])
@@ -339,6 +347,8 @@ def open_editor(module, labels, key):
 def render(module, layout, previous, prefix, read_only=False, proposed=None, record_id=None):
     proposed = proposed or {}
     active = [item for item in layout.items if item["active"]]
+    ui.bind_fields(module, ((item["id"], item["title"], f'{prefix}_{item["id"]}') for item in active
+                            if item["kind"] not in config.LAYOUTS))
     results = {}
     numbers = {}
     for item in active:
@@ -352,9 +362,17 @@ def render(module, layout, previous, prefix, read_only=False, proposed=None, rec
         kind, ident = item["kind"], item["id"]
         if kind in config.LAYOUTS:
             continue
-        if kind == "reference" and item["target"] not in links:
-            links[item["target"]] = config.references(item["target"], ui.SCOPE.get())
+        if kind == "reference":
+            link = (item["target"], item.get("display", "label"))
+            if link not in links:
+                links[link] = config.references(link[0], ui.SCOPE.get(), link[1])
     pending = []
+
+    def presentation(item):
+        color, align = item.get("color", "padrao"), item.get("alignment", "left")
+        if (color, align) == ("padrao", "left"):
+            return nullcontext()
+        return st.container(key=f'ram_form_style_{color}_{align}_{prefix}_{item["id"]}')
 
     def draw():
         if not pending:
@@ -370,7 +388,7 @@ def render(module, layout, previous, prefix, read_only=False, proposed=None, rec
                     value = config.clean_value(item, proposed[ident])
                 except ValueError:
                     column.caption("Confira o valor extraído para " + item["title"] + ".")
-            with column:
+            with column, presentation(item):
                 new = widget(item, value, f"{prefix}_{ident}", read_only or item.get("locked", False), links, numbers, module, record_id)
             results[ident] = new
             if item["kind"] == "number":
@@ -380,9 +398,14 @@ def render(module, layout, previous, prefix, read_only=False, proposed=None, rec
     for item in active:
         if item["kind"] in config.LAYOUTS:
             draw()
-            st.subheader(item["title"], divider="gray" if item["kind"] == "group" else False)
-            if item.get("help"):
-                st.text(item["help"])
+            with presentation(item):
+                if ui.SUPERVISOR_MODE.get() and not ui.SUPERVISOR_PREVIEW.get():
+                    ui.render_html(f'<h3>{ui.editable_text(module, item["id"], item["title"])}</h3>')
+                    ui.insert_control(module, item["id"])
+                else:
+                    st.subheader(item["title"], divider="gray" if item["kind"] == "group" else False)
+                if item.get("help"):
+                    st.text(item["help"])
         else:
             if sum(entry["width"] for entry in pending) + item["width"] > 100:
                 draw()
@@ -418,7 +441,7 @@ def widget(item, value, key, read_only, links, numbers, module, record_id):
     if kind == "multi":
         return st.multiselect(label, item["options"], default=value or [], **kwargs)
     if kind == "reference":
-        mapping = {row["id"]: row["label"] for row in links[item["target"]]}
+        mapping = {row["id"]: row["label"] for row in links[item["target"], item.get("display", "label")]}
         if value and value not in mapping:
             mapping[value] = "Vínculo não acessível"
         identifiers = list(mapping)
@@ -432,7 +455,10 @@ def widget(item, value, key, read_only, links, numbers, module, record_id):
         return None
     if kind == "table":
         frame = pd.DataFrame(value or [], columns=item["options"], dtype=str)
-        st.caption(label)
+        if ui.SUPERVISOR_MODE.get() and not ui.SUPERVISOR_PREVIEW.get():
+            ui.render_html(ui.editable_text(module, item["id"], label))
+        else:
+            st.caption(label)
         if item.get("help"):
             st.text(item["help"])
         edited = st.data_editor(frame, hide_index=True, num_rows="dynamic", width="stretch", key=key, disabled=read_only)

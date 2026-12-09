@@ -103,7 +103,8 @@ def status_report():
     ):
         groups[name] = (columns, ui.scoped(query, "p.id", condition=condition, params=parameters))
     for name, (columns, rows) in groups.items():
-        st.subheader(name)
+        ui.section({"Processos": "status_processes", "Exigências": "status_requirements", "Projetos": "status_projects",
+                    "Atividades": "status_activities"}[name], name)
         ui.table(rows, columns, "Nenhum registro neste recorte.")
     st.link_button("Abrir calendário regulatório", "?pagina=prazos&deadline_tabs=Calend%C3%A1rio")
     ext, mime, generator = FORMATS[st.radio("Exportar Status Report", list(FORMATS), horizontal=True)]

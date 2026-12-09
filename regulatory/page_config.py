@@ -2,6 +2,7 @@
 from copy import deepcopy
 from dataclasses import dataclass
 import json
+import re
 
 from regulatory import auth, db, form_config
 
@@ -18,6 +19,10 @@ DEFAULT = {"title": "", "subtitle": "", "menu": "", "color": "azul", "density": 
            "alignment": "left", "width": "normal"}
 
 
+def page_values(content=None):
+    return DEFAULT | {"sections": {}} | (content or {})
+
+
 @dataclass(frozen=True)
 class Version:
     revision: int
@@ -29,11 +34,11 @@ def current(con, route, revision=None):
     if revision is not None:
         query, args = query + " AND revision=?", (*args, revision)
     row = con.execute(query + " ORDER BY revision DESC LIMIT 1", args).fetchone()
-    return Version(row["revision"], DEFAULT | json.loads(row["content"])) if row else Version(0, DEFAULT.copy())
+    return Version(row["revision"], page_values(json.loads(row["content"]))) if row else Version(0, page_values())
 
 
 def published():
-    return {row["route"]: DEFAULT | json.loads(row["content"]) for row in db.rows("""SELECT p.route, p.content FROM page_versions p
+    return {row["route"]: page_values(json.loads(row["content"])) for row in db.rows("""SELECT p.route, p.content FROM page_versions p
              WHERE p.revision=(SELECT MAX(v.revision) FROM page_versions v WHERE v.route=p.route)""")}
 
 
@@ -48,7 +53,13 @@ def validate(values):
     for key, options in (("color", COLORS), ("density", DENSITIES), ("alignment", ALIGNMENTS), ("width", WIDTHS)):
         if result[key] not in options:
             raise ValueError("Selecione opções válidas de formatação.")
-    return result
+    sections = values.get("sections", {})
+    if not isinstance(sections, dict) or len(sections) > 40 or any(
+        not re.fullmatch(r"[a-z][a-z0-9_]{0,52}", key) or not isinstance(text, str) or len(text) > 350
+        for key, text in sections.items()
+    ):
+        raise ValueError("Confira os textos de seção. Use até 350 caracteres por texto.")
+    return result | {"sections": {key: text.strip() for key, text in sections.items() if text.strip()}}
 
 
 def publish(route, initial, values, actor, restore=None):
@@ -98,6 +109,6 @@ def save_form(module, actor, draft=None, restore=None):
         if not isinstance(con, db.PostgresConnection):
             db.lock_write(con, f"form_schema:{module}")
         revision = form_config.publish(module, deepcopy(draft["items"]), draft["titles"].copy(), draft["revision"],
-                                       actor, restore=restore, connection=con, rules=draft.get("rules"))
+                                       actor, restore=restore, connection=con, rules=draft.get("rules"), order=draft.get("order"))
         con.execute("DELETE FROM editor_drafts WHERE account_id=? AND subject=?", (actor.id, f"form:{module}"))
     return revision

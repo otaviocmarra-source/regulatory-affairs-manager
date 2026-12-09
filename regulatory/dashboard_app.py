@@ -58,10 +58,16 @@ if route in {"dados", "ia", "acessos", "configuracoes", "supervisor"} and not ad
     ui.heading("Acesso restrito", "Esta área requer permissão de administração.")
     st.stop()
 
-if user and user.can_admin and st.query_params.get("editar") == "1":
-    page_editor_ui.render(route, user)
+ui.SUPERVISOR_PREVIEW.set(False)
+ui.SUPERVISOR_PAGE_DRAFT.set(None)
+ui.EDIT_METADATA.set(None)
+edit_tools = None
+if ui.SUPERVISOR_MODE.get():
+    ui.EDIT_METADATA.set({})
+    page_editor_ui.prepare(route, user)
+    edit_tools = st.container()
     st.divider()
-ui.HEADING_OVERRIDE.set(ui.PAGE_NAMES.get().get(route))
+ui.HEADING_OVERRIDE.set(ui.PAGE_NAMES.get().get(route, {}))
 
 if route == "painel":
     ui.dashboard(can_edit)
@@ -113,3 +119,7 @@ elif route in {"relatorios", "status_report"}:
         reports_ui.status_report()
     else:
         reports_ui.page()
+
+if edit_tools is not None:
+    with edit_tools:
+        page_editor_ui.render(route, user)

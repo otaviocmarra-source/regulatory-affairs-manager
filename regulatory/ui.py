@@ -43,6 +43,11 @@ NAV["supervisor"] = ("Painel de Supervisor", "admin_panel_settings")
 SCOPE = ContextVar("ram_product_scope", default=None)
 PAGE_NAMES = ContextVar("ram_page_names", default={})
 HEADING_OVERRIDE = ContextVar("ram_heading_override", default=None)
+CURRENT_PAGE = ContextVar("ram_current_page", default="")
+SUPERVISOR_MODE = ContextVar("ram_supervisor_mode", default=False)
+SUPERVISOR_PREVIEW = ContextVar("ram_supervisor_preview", default=False)
+SUPERVISOR_PAGE_DRAFT = ContextVar("ram_supervisor_page_draft", default=None)
+EDIT_METADATA = ContextVar("ram_supervisor_metadata", default=None)
 
 
 def set_scope(product_ids):
@@ -76,7 +81,14 @@ def render_html(markup):
 
 
 def navigate(route):
+    for name in ("objeto", "elemento", "rotulo"):
+        if name in st.query_params:
+            del st.query_params[name]
     st.query_params["pagina"] = route
+
+
+def page_link(route, **filters):
+    return "?" + urlencode({"pagina": route, **({"editar": "1"} if SUPERVISOR_MODE.get() else {}), **filters})
 
 
 def chatgpt_sign_in_link():
@@ -95,6 +107,8 @@ def navigation(actor=None):
     current = st.query_params.get("pagina", "painel")
     if current not in NAV:
         current = "painel"
+    CURRENT_PAGE.set(current)
+    SUPERVISOR_MODE.set(bool(actor and actor.can_admin and st.query_params.get("editar") == "1"))
     PAGE_NAMES.set(page_config.published())
     with st.sidebar:
         render_html(
@@ -114,8 +128,8 @@ def navigation(actor=None):
     edit_link = ""
     if actor and actor.can_admin:
         params = st.query_params.to_dict() | {"pagina": current, "editar": "1"}
-        edit_link = (f'<a class="ram-edit-page" href="?{h(urlencode(params))}">{icon("edit")}Editar página</a>'
-                     f'<a class="ram-connect" href="?pagina=supervisor">{icon("admin_panel_settings")}Painel de Supervisor</a>')
+        edit_link = (f'<a class="ram-edit-page" href="?{h(urlencode(params))}">{icon("edit")}Modo Supervisor — Editar Sistema</a>'
+                     f'<a class="ram-connect" href="{h(page_link("supervisor"))}">{icon("admin_panel_settings")}Painel de Supervisor</a>')
     render_html(
         f'<div class="ram-top"><span>{icon("grid_view")} Área regulatória <span class="ram-sep">/</span>'
         f'<b>{h(page_name(current))}</b></span><div class="ram-top-actions">'
@@ -129,20 +143,80 @@ def navigation(actor=None):
     return current
 
 
-def preview_heading(title, subtitle, values, *, brand=False):
+def edit_attributes(module, field, label):
+    return (f'data-ram-edit="{h(module)}" data-ram-field="{h(field)}" data-ram-label="{h(label)}"')
+
+
+def editable_text(module, field, label):
+    if not SUPERVISOR_MODE.get() or SUPERVISOR_PREVIEW.get():
+        return h(label)
+    return edit_link(module, field, f'Editar {label}', h(label) + icon("edit"))
+
+
+def edit_link(module, field, accessible, content):
+    query = st.query_params.to_dict() | {"pagina": CURRENT_PAGE.get(), "editar": "1", "objeto": module,
+                                         "elemento": field}
+    return f'<a class="ram-edit-text" href="?{h(urlencode(query))}" aria-label="{h(accessible)}">{content}</a>'
+
+
+def bind_fields(module, entries):
+    if not SUPERVISOR_MODE.get() or SUPERVISOR_PREVIEW.get():
+        return
+    fields = list(entries)
+    for field, label, _ in fields:
+        remember_element(module, field, label)
+    bindings = "".join(f'<i hidden class="ram-edit-binding" {edit_attributes(module, field, label)} '
+                       f'data-ram-widget="{h(key)}"></i>' for field, label, key in fields)
+    render_html(f'<span hidden aria-hidden="true">{bindings}</span>')
+
+
+def insert_control(module, element=""):
+    if SUPERVISOR_MODE.get() and not SUPERVISOR_PREVIEW.get():
+        field = f"add:{element}" if element else "add"
+        render_html(edit_link(module, field, "Adicionar elemento",
+                              "+ Adicionar " + ("nesta seção" if element else "ao formulário")))
+
+
+def section(key, title, *, caption=False, divider=False):
+    values = SUPERVISOR_PAGE_DRAFT.get() or PAGE_NAMES.get().get(CURRENT_PAGE.get(), {})
+    label = values.get("sections", {}).get(key, title)
+    remember_element("page", "section:" + key, label)
+    if SUPERVISOR_MODE.get() and not SUPERVISOR_PREVIEW.get():
+        tag = "p" if caption else "h3"
+        render_html(f'<{tag} class="ram-edit-section">{editable_text("page", "section:" + key, label)}</{tag}>')
+    elif caption:
+        st.caption(label)
+    else:
+        st.subheader(label, divider=divider)
+
+
+def preview_heading(title, subtitle, values, *, brand=False, editable=False):
     settings = page_config.validate(values)
     style = f'ram-presentation ram-color-{settings["color"]} ram-density-{settings["density"]} '
     style += f'ram-align-{settings["alignment"]} ram-width-{settings["width"]}'
     attrs = 'class="ram-title notranslate" translate="no"' if brand else 'class="ram-title"'
-    render_html(f'<div class="{style}"><h1 {attrs}>{h(settings["title"] or title)}</h1>'
-                f'<p class="ram-subtitle">{h(settings["subtitle"] or subtitle)}</p></div>')
+    title, subtitle = settings["title"] or title, settings["subtitle"] or subtitle
+    title_markup = editable_text("page", "title", title) if editable else h(title)
+    subtitle_markup = editable_text("page", "subtitle", subtitle) if editable else h(subtitle)
+    render_html(f'<div class="{style}"><h1 {attrs}>{title_markup}</h1>'
+                f'<p class="ram-subtitle">{subtitle_markup}</p></div>')
 
 
 def heading(title, subtitle, *, brand=False):
     values = HEADING_OVERRIDE.get() if not brand else None
     if values is not None:
         HEADING_OVERRIDE.set(None)
-    preview_heading(title, subtitle, values or {}, brand=brand)
+    active = not brand and values is not None and SUPERVISOR_MODE.get()
+    if active:
+        remember_element("page", "title", title)
+        remember_element("page", "subtitle", subtitle)
+    draft = SUPERVISOR_PAGE_DRAFT.get() if active else None
+    preview_heading(title, subtitle, draft or values or {}, brand=brand, editable=active)
+
+
+def remember_element(module, field, label):
+    if (metadata := EDIT_METADATA.get()) is not None:
+        metadata[module, field] = label
 
 
 def table(data, columns, empty="Nenhum registro encontrado."):

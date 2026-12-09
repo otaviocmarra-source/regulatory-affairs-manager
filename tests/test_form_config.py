@@ -52,3 +52,34 @@ class FormConfigTests(unittest.TestCase):
         with db.connect() as connection:
             self.assertEqual(forms.linked_records(connection, "manufacturers", []), [])
             self.assertEqual(forms.linked_records(connection, "manufacturers", None)[0]["id"], other)
+
+    def test_visual_table_changes_keep_original_values_and_prevent_loss(self):
+        initial = field("c_a", "table", "Lotes", options=["Lote", "Nota"])
+        forms.publish("manufacturers", [initial], {}, 0, None)
+        maker = db.save("manufacturers", self.maker, custom=forms.Submission(1, 0, {"c_a": [["A42", ""]]}, None))
+        renamed = initial | {"options": ["Código", "Nota"]}
+        forms.publish("manufacturers", [renamed], {}, 1, None)
+        added = initial | {"options": ["Nota", "Código", "País"]}
+        forms.publish("manufacturers", [added], {}, 2, None)
+        self.assertEqual(forms.open_record("manufacturers", maker)[1].fields["c_a"], [["", "A42", ""]])
+        with self.assertRaisesRegex(ValueError, "incompatível"):
+            forms.publish("manufacturers", [added | {"options": ["Nota", "País"]}], {}, 3, None)
+        forms.publish("manufacturers", [], {}, 3, None, restore=1)
+        self.assertEqual(forms.open_record("manufacturers", maker)[1].fields["c_a"], [["A42", ""]])
+
+    def test_order_and_link_column_are_persisted_without_reassigning_ids(self):
+        ident = db.save("manufacturers", self.maker | {"identifier": "FICTICIO-42"})
+        criterion = field("c_b", "reference", "Fabricante", target="manufacturers", display="identifier")
+        forms.publish("processes", [criterion], {}, 0, None, order=["subject", "product_id"])
+        layout = forms.structure("processes")
+        self.assertEqual(layout.order, ["subject", "product_id"])
+        self.assertEqual(forms.ordered_fields([("product_id", 1), ("subject", 2), ("notes", 3)], layout.order),
+                         [("subject", 2), ("product_id", 1), ("notes", 3)])
+        self.assertEqual(forms.references("manufacturers", None, "identifier"), [{"id": ident, "label": "FICTICIO-42"}])
+        db.save("manufacturers", self.maker | {"identifier": "FICTICIO-43"}, ident)
+        self.assertEqual(forms.references("manufacturers", None, "identifier")[0]["label"], "FICTICIO-43")
+        self.assertFalse(forms.references("manufacturers", (), "identifier"))
+        with self.assertRaisesRegex(ValueError, "origem"):
+            forms.publish("processes", [criterion | {"display": "não existe"}], {}, 1, None)
+        with self.assertRaisesRegex(ValueError, "ordem"):
+            forms.publish("processes", [criterion], {}, 1, None, order=["secret"])

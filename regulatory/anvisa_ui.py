@@ -116,7 +116,8 @@ def match_id(entries, value, key="label"):
 
 
 def pasted_fields(layout, prefix="anvisa", *, manufacturer=False):
-    custom_labels = forms_ui.aliases(layout)
+    renamed_labels = {key: title for key, title in layout.titles.items() if key in anvisa.LABELS}
+    custom_labels = renamed_labels | forms_ui.aliases(layout)
     title = "Preencher fabricante a partir de uma fonte" if manufacturer else "Preencher a partir da consulta ANVISA"
     parsed_key, ambiguous_key, revision_key = (f"{prefix}_{suffix}" for suffix in ("parsed_fields", "ambiguous_fields", "import_revision"))
     with st.expander(title, expanded=bool(st.session_state.get(parsed_key)), key=f"{prefix}_assist_panel", on_change="rerun"):
@@ -192,6 +193,10 @@ def registration_form(existing, product, makers, admin, actor, parsed, layout, s
 
     def widget_key(field):
         return f"ram_product_{key}_{layout.revision}_{field}"
+    standard_bindings = {field: widget_key(field) for field in PRODUCT_LABELS}
+    standard_bindings.update(holder_id=f"{key}_holder", manufacturer_id=f"{key}_manufacturer",
+                             technical_name_id=f"{key}_technical_name", registration_status_id=f"{key}_registration_status")
+    ui.bind_fields("products", ((field, title(field), widget) for field, widget in standard_bindings.items()))
     shown = {**baseline, **draft_values, **{k: v for k, v in parsed.items() if k not in ("valid_from", "valid_until")}}
     product_values = base_product | draft_product
     draft_maker, draft_holder = draft.get("manufacturer") or {}, draft.get("holder") or {}
@@ -245,7 +250,7 @@ def registration_form(existing, product, makers, admin, actor, parsed, layout, s
     maker_layout, maker_custom = form_config.open_record("manufacturers", None) if create_maker else (None, None)
 
     with st.form(f"{key}_{layout.revision}"):
-        st.subheader("Identificação do dispositivo")
+        ui.section("product_identification", "Identificação do dispositivo")
         left, right = st.columns(2)
         code = left.text_input(title("code"), value=product_values.get("code", ""), max_chars=100, key=widget_key("code")).strip()
         name = right.text_input(title("name"), value=parsed.get("name", product_values.get("name", "")), max_chars=240, key=widget_key("name")).strip()
@@ -261,7 +266,7 @@ def registration_form(existing, product, makers, admin, actor, parsed, layout, s
                               manufacturer_id=manufacturer_id, status=status, owner=owner, notes=notes)
         maker_submission = None
         if create_maker:
-            st.subheader("Novo fabricante")
+            ui.section("new_manufacturer", "Novo fabricante")
             left, right = st.columns(2)
             new_maker_fields = dict(
                 name=left.text_input("Razão social do fabricante *", value=parsed.get("manufacturer", draft_maker.get("name", "")), max_chars=240).strip(),
@@ -272,14 +277,14 @@ def registration_form(existing, product, makers, admin, actor, parsed, layout, s
             )
             maker_submission = forms_ui.render("manufacturers", maker_layout, maker_custom, f"{key}_inline_maker", proposed=draft.get("manufacturer_custom", {}))
         if create_holder:
-            st.subheader("Novo detentor")
+            ui.section("new_holder", "Novo detentor")
             left, right = st.columns(2)
             new_holder_fields = dict(
                 name=left.text_input("Razão social do detentor *", value=parsed.get("holder_name", draft_holder.get("name", "")), max_chars=240).strip(),
                 cnpj=right.text_input("CNPJ do detentor *", value=parsed.get("cnpj", draft_holder.get("cnpj", "")), max_chars=32).strip(),
                 afe=left.text_input("AFE do detentor", value=parsed.get("afe", draft_holder.get("afe", "")), max_chars=32).strip(),
             )
-        st.subheader("Informações do registro ANVISA")
+        ui.section("anvisa_registration", "Informações do registro ANVISA")
         values = {"holder_id": selected_holder}
         new_attributes = {}
         left, right = st.columns(2)
@@ -306,9 +311,9 @@ def registration_form(existing, product, makers, admin, actor, parsed, layout, s
             default = parsed.get(field) or draft_values.get(field) or (ui.friendly_date(baseline[field]) if baseline.get(field) else "")
             values[field] = column.text_input(layout.titles.get(field, label), value=default, placeholder="DD/MM/AAAA", max_chars=32, key=widget_key(field))
         values["official_url"] = st.text_input(title("official_url"), value=shown.get("official_url", ""), max_chars=1000, key=widget_key("official_url"))
-        st.subheader("Modelos e apresentações comerciais")
+        ui.section("commercial_models", "Modelos e apresentações comerciais")
         values["models"] = st.text_area(title("models"), value=shown.get("models", ""), max_chars=10000, key=widget_key("models"))
-        st.subheader("Documentações relacionadas")
+        ui.section("related_documents", "Documentações relacionadas")
         values["ifu_dispatches"] = st.text_area(title("ifu_dispatches"),
                                                value=shown.get("ifu_dispatches", ""), max_chars=10000, key=widget_key("ifu_dispatches"))
         extra_submission = forms_ui.render("products", layout, extra, f"{key}_{layout.revision}",

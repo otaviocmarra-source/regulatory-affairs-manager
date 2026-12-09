@@ -142,9 +142,12 @@ assinatura enquanto não houver uma garantia de uso da franquia sem cobranças a
 oficial de identidade continua independente. Para pedir habilitação no Render, use o
 [formulário de interesse da OpenAI](https://openai.com/form/sign-in-with-chatgpt-interest/).
 
-Administradores podem abrir **Editar página** no cabeçalho ou navegar pelo **Painel de
-Supervisor**. Apresentação e formulário têm rascunhos privados e ações próprias de publicação.
-Publicações e restaurações criam versões auditadas. As regras de integridade dos registros
+Administradores podem abrir **Modo Supervisor — Editar Sistema** no cabeçalho.
+Clique no título, no lápis junto do campo ou em **+ Adicionar ao formulário**.
+A barra oferece **Movimentar**, **Referências**, **Prévia**, **Desfazer** e **Versões**.
+**Aplicar ao rascunho** grava a alteração privada, e **Publicar** muda a apresentação
+ou o formulário exibido a usuários autorizados. Use **Editar cadastros** para alterar
+valores dos registros pelo fluxo de validação normal. Restaurações criam novas versões. As regras de integridade dos registros
 continuam aplicadas. Use **Salvar como rascunho** no cadastro para guardar os campos parciais.
 Novos anexos precisam ser selecionados novamente antes de confirmar.
 
