@@ -3,7 +3,7 @@ from pathlib import Path
 
 import streamlit as st
 
-from regulatory import db, review, ui
+from regulatory import db, form_config, review, ui
 from regulatory.export import FORMATS
 
 REPORTS = {
@@ -46,6 +46,16 @@ REPORTS = {
                  "expiry": "Vencimento", "status": "Status", "url": "Fonte", "notes": "Observações",
              }),
 }
+REPORT_MODULES = {"Produtos": "products", "Processos": "processes", "Exigências": "requirements",
+                  "Rotulagem e UDI": "labels", "CBPF": "certificates", "Projetos": "projects", "Atividades": "activities"}
+
+
+def published_columns(name, columns):
+    module = REPORT_MODULES.get(name)
+    if not module:
+        return columns
+    titles = form_config.structure(module).titles
+    return {field: titles.get(field, title).removesuffix(" *") for field, title in columns.items()}
 
 
 def report_groups(selections, product_id):
@@ -59,7 +69,7 @@ def report_groups(selections, product_id):
             rows = ui.scoped(query, product_col, condition=condition, params=(product_id,) if product_id else ())
         if name == "Revisão técnica":
             rows = [review.report_row(row) for row in rows]
-        groups[name] = (columns, rows)
+        groups[name] = (published_columns(name, columns), rows)
     return groups
 
 
@@ -101,7 +111,7 @@ def status_report():
         ("Atividades", "SELECT a.*, t.name AS project FROM activities a JOIN projects t ON t.id=a.project_id JOIN products p ON p.id=t.product_id",
          {"project": "Projeto", "title": "Atividade", "status": "Situação", "due": "Prazo", "owner": "Responsável"}),
     ):
-        groups[name] = (columns, ui.scoped(query, "p.id", condition=condition, params=parameters))
+        groups[name] = (published_columns(name, columns), ui.scoped(query, "p.id", condition=condition, params=parameters))
     for name, (columns, rows) in groups.items():
         ui.section({"Processos": "status_processes", "Exigências": "status_requirements", "Projetos": "status_projects",
                     "Atividades": "status_activities"}[name], name)
