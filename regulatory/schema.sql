@@ -627,3 +627,53 @@ CREATE TABLE IF NOT EXISTS record_drafts (
     updated_at TEXT NOT NULL,
     PRIMARY KEY (account_id, subject)
 );
+
+CREATE TABLE IF NOT EXISTS tracking_imports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    digest TEXT NOT NULL UNIQUE,
+    filename TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    actor_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+    summary TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS tracking_records (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL CHECK (kind IN ('national','international','materials','requirements','events')),
+    payload TEXT NOT NULL,
+    provenance TEXT,
+    import_id INTEGER REFERENCES tracking_imports(id),
+    revision INTEGER NOT NULL DEFAULT 1,
+    archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0,1)),
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS tracking_records_kind ON tracking_records(kind, archived, id);
+
+CREATE TABLE IF NOT EXISTS tracking_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    record_id INTEGER NOT NULL REFERENCES tracking_records(id),
+    revision INTEGER NOT NULL,
+    action TEXT NOT NULL,
+    changed_at TEXT NOT NULL,
+    actor_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+    actor_name TEXT NOT NULL,
+    before_data TEXT,
+    after_data TEXT NOT NULL,
+    detail TEXT,
+    UNIQUE (record_id, revision)
+);
+CREATE INDEX IF NOT EXISTS tracking_history_record ON tracking_history(record_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS tracking_configuration (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    payload TEXT NOT NULL,
+    changed_at TEXT NOT NULL,
+    actor_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+    actor_name TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS tracking_access (
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    product_key TEXT NOT NULL,
+    PRIMARY KEY(account_id, product_key)
+);
