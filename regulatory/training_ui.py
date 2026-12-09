@@ -43,14 +43,14 @@ def contents(item):
     return bytes(row["video"]), row["mime"], row["captions"]
 
 
-def player(video, mime, captions):
+def player(video, mime, captions, lesson):
     from streamlit.components.v1 import html
 
     payload = base64.b64encode(video).decode("ascii")
     label = base64.b64encode(captions.encode("utf-8")).decode("ascii")
     html(
-        """<html lang="pt-BR"><body style="margin:0;background:#102737;display:grid;place-items:center">
-        <video aria-label="Vídeo de treinamento" controls playsinline preload="metadata"
+        f"""<html lang="pt-BR"><body style="margin:0;background:#102737;display:grid;place-items:center">
+        <video aria-label="Vídeo de treinamento" data-lesson="{ui.h(lesson)}" controls playsinline preload="metadata"
         style="display:block;width:100%;max-height:455px;aspect-ratio:16/9;background:#102737">
         Seu navegador precisa de suporte a vídeo HTML5.</video>"""
         f'<div id="asset" hidden data-video="{payload}" data-subtitles="{label}" data-mime="{ui.h(mime)}"></div>'
@@ -163,9 +163,11 @@ def page(user):
             st.caption(item["description"])
             key = f"player_{item['slug']}"
             if st.button("Carregar vídeo", key=key, type="primary", icon=":material/play_circle:"):
+                st.session_state["training_loaded"] = slug
+            if st.session_state.get("training_loaded") == slug:
                 try:
                     data, mime, subtitles = contents(item)
-                    player(data, mime, subtitles)
+                    player(data, mime, subtitles, slug)
                 except (OSError, IndexError):
                     st.error("O vídeo está temporariamente indisponível.")
             st.caption("Use os controles do player para avançar, pausar, ajustar o volume, ativar legendas ou abrir em tela cheia.")
