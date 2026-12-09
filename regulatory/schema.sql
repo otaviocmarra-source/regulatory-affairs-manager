@@ -318,3 +318,28 @@ CREATE TABLE IF NOT EXISTS activities (
 );
 CREATE INDEX IF NOT EXISTS idx_projects_product ON projects(product_id);
 CREATE INDEX IF NOT EXISTS idx_activities_project_due ON activities(project_id, due);
+CREATE TABLE IF NOT EXISTS invitations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('Administrador', 'Editor', 'Revisor', 'Consulta')),
+    product_ids TEXT NOT NULL,
+    code_hash TEXT NOT NULL UNIQUE,
+    created_by INTEGER NOT NULL REFERENCES accounts(id),
+    created_at TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    accepted_at TEXT NOT NULL DEFAULT '',
+    revoked_at TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS training_assets (
+    slug TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL,
+    roles TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    mime TEXT NOT NULL DEFAULT '',
+    video BLOB,
+    captions TEXT NOT NULL DEFAULT '',
+    hidden INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1)),
+    updated_by INTEGER REFERENCES accounts(id),
+    updated_at TEXT NOT NULL
+);

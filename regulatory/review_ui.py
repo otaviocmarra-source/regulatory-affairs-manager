@@ -1,8 +1,9 @@
 import json
+import os
 
 import streamlit as st
 
-from regulatory import ai, db, review, ui
+from regulatory import ai, auth, db, review, ui
 from regulatory.export import FORMATS
 
 
@@ -59,9 +60,15 @@ def new_analysis(user):
     instruction = st.text_area("Instruções adicionais", max_chars=2200,
                                placeholder="Indique o modelo, os pontos prioritários ou o termo a pesquisar.").strip()
     engines = ["Revisão local"] + (["Google Gemini · dados fictícios"] if ai.allowed() else [])
+    simulation = "IA simulada · treinamento"
+    if not auth.production_mode() and os.environ.get("RAM_TRAINING_SIMULATION") == "1":
+        engines.append(simulation)
     engine = st.radio("Método de análise", engines, horizontal=True)
     consent = False
-    if engine != engines[0]:
+    external = engine.startswith("Google Gemini")
+    if engine == simulation:
+        st.info("Simulação com resultados locais e dados fictícios. Nenhuma chamada a um modelo externo é realizada.")
+    if external:
         st.warning("O Google pode usar os dados da faixa gratuita para melhorar seus produtos. Selecione somente arquivos fictícios.")
         consent = st.checkbox("Autorizo transmitir esta seleção fictícia ao Google Gemini.")
     analyst = user.name if user else st.text_input("Responsável pela análise", "Analista demonstrativo", max_chars=140).strip()
@@ -78,14 +85,16 @@ def new_analysis(user):
             if mode == review.MODES[8] and not instruction:
                 raise ValueError("Informe o termo a pesquisar.")
             with st.spinner("Analisando os documentos selecionados…"):
-                sources = review.load_sources(ident, selected, include_raw=engine != engines[0])
+                sources = review.load_sources(ident, selected, include_raw=external)
                 requirements = [] if not process else db.rows(
                     "SELECT title, due, notes FROM requirements WHERE process_id = ? ORDER BY id", (process["id"],)
                 )
                 context = json.dumps(requirements, ensure_ascii=False) if requirements else ""
-                if engine == engines[0]:
+                if not external:
                     points, limitations = review.local_review(mode, instruction, sources, context)
-                    engine_name = "Revisão local"
+                    engine_name = engine
+                    if engine == simulation:
+                        limitations.insert(0, "Simulação para treinamento. Os resultados vêm das regras locais.")
                 else:
                     # Process notes may contain information outside the approved test uploads.
                     points, limitations, engine_name = review.ai_review(mode, instruction, sources, "", consent, user.id if user else None)

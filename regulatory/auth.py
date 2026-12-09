@@ -251,3 +251,103 @@ def product_grants(account_id):
     return [row["product_id"] for row in db.rows(
         "SELECT product_id FROM product_grants WHERE account_id = ? ORDER BY product_id", (account_id,)
     )]
+
+
+INVITATION_WINDOW = 48 * 60 * 60
+
+
+def token_digest(token):
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def create_invitation(actor, username, role, product_ids):
+    import json
+
+    username = normalize_username(username)
+    if role not in ROLES:
+        raise ValueError("Selecione um perfil de acesso.")
+    token = secrets.token_urlsafe(32)
+    with db.connect() as con:
+        db.lock_write(con, "accounts")
+        validate_admin(con, actor)
+        if con.execute("SELECT id FROM accounts WHERE username = ?", (username,)).fetchone():
+            raise ValueError("Já existe uma conta com esse usuário.")
+        con.execute(
+            """UPDATE invitations SET revoked_at = ? WHERE username = ? AND accepted_at = '' AND revoked_at = ''""",
+            (db.timestamp(), username),
+        )
+        con.execute(
+            """INSERT INTO invitations(username, role, product_ids, code_hash, created_by, created_at, expires_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (username, role, json.dumps(sorted(set(product_ids))), token_digest(token), actor.id, db.timestamp(),
+             int(time.time()) + INVITATION_WINDOW),
+        )
+        audit(con, actor.id, actor.id, "Convite de acesso criado")
+    return token
+
+
+def revoke_invitation(actor, invitation_id):
+    with db.connect() as con:
+        db.lock_write(con, "accounts")
+        validate_admin(con, actor)
+        result = con.execute(
+            "UPDATE invitations SET revoked_at = ? WHERE id = ? AND accepted_at = '' AND revoked_at = ''",
+            (db.timestamp(), invitation_id),
+        )
+        if result.rowcount:
+            audit(con, actor.id, actor.id, "Convite de acesso revogado")
+
+
+def accept_invitation(token, username, display_name, password):
+    import json
+
+    if not 30 <= len(token) <= 150:
+        raise ValueError("Convite inválido, expirado ou já utilizado.")
+    username = normalize_username(username)
+    with db.connect() as con:
+        db.lock_write(con, "accounts")
+        row = con.execute(
+            """SELECT * FROM invitations WHERE code_hash = ? AND username = ?
+               AND expires_at > ? AND accepted_at = '' AND revoked_at = ''""",
+            (token_digest(token), username, int(time.time())),
+        ).fetchone()
+        if not row:
+            raise ValueError("Convite inválido, expirado ou já utilizado.")
+        if con.execute("SELECT id FROM accounts WHERE username = ?", (username,)).fetchone():
+            raise ValueError("Este usuário já tem uma conta cadastrada.")
+        account = create_account(con, row["created_by"], username, display_name, password, row["role"])
+        for product in json.loads(row["product_ids"]):
+            con.execute(
+                """INSERT INTO product_grants(account_id, product_id)
+                   SELECT ?, id FROM products WHERE id = ? ON CONFLICT DO NOTHING""", (account, product),
+            )
+        con.execute("UPDATE invitations SET accepted_at = ? WHERE id = ?", (db.timestamp(), row["id"]))
+        audit(con, account, row["created_by"], "Convite de acesso aceito")
+
+
+def recover_administrator(token, username, password):
+    recovery = os.environ.get("RAM_ADMIN_RECOVERY_TOKEN", "")
+    if len(recovery) < 32 or not 30 <= len(token) <= 180 or not hmac.compare_digest(token.encode(), recovery.encode()):
+        raise ValueError("Código de recuperação inválido ou indisponível.")
+    username = normalize_username(username)
+    digest = token_digest(recovery)
+    with db.connect() as con:
+        db.lock_write(con, "accounts")
+        previous = con.execute("SELECT value FROM settings WHERE key = 'recovery_used'").fetchone()
+        if previous and hmac.compare_digest(previous["value"], digest):
+            raise ValueError("Este código já foi utilizado. Gere outro nas variáveis do serviço.")
+        row = con.execute(
+            "SELECT id FROM accounts WHERE username = ? AND role = 'Administrador' AND active = 1", (username,)
+        ).fetchone()
+        if not row:
+            raise ValueError("A conta de administração não está disponível para recuperação.")
+        con.execute(
+            """UPDATE accounts SET password_hash = ?, session_version = session_version + 1 WHERE id = ?""",
+            (hash_password(password), row["id"]),
+        )
+        con.execute(
+            """INSERT INTO settings(key, value) VALUES ('recovery_used', ?)
+               ON CONFLICT(key) DO UPDATE SET value = excluded.value""", (digest,),
+        )
+        con.execute("DELETE FROM login_limits WHERE name = ?", (username,))
+        audit(con, row["id"], row["id"], "Senha recuperada por código do servidor")

@@ -4,7 +4,7 @@ import psycopg
 import streamlit as st
 
 from regulatory import accounts_ui, ai, auth, communications_ui, db, documents_ui
-from regulatory import lifecycle_ui, projects_ui, records_ui, review_ui, ui
+from regulatory import lifecycle_ui, projects_ui, records_ui, review_ui, training_ui, ui
 
 st.set_page_config(page_title="Regulatory Affairs Manager", page_icon="⚕️",
                    layout="wide", initial_sidebar_state="expanded")
@@ -81,6 +81,8 @@ elif route == "conta" and user:
     accounts_ui.account(user)
 elif route == "acessos" and user:
     accounts_ui.administration(user)
+elif route == "ajuda":
+    training_ui.page(user)
 elif route == "relatorios":
     from regulatory import reports_ui
     reports_ui.page()

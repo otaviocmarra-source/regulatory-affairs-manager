@@ -1,0 +1,104 @@
+[
+  {
+    "slug": "inicio",
+    "title": "Introdução ao Regulatory Affairs Manager",
+    "description": "Demonstração narrada em português, com telas reais do sistema e dados fictícios.",
+    "position": 1
+  },
+  {
+    "slug": "cadastros",
+    "title": "Cadastrar, editar e excluir produtos e fabricantes",
+    "description": "Demonstração narrada em português, com telas reais do sistema e dados fictícios.",
+    "position": 2
+  },
+  {
+    "slug": "processos",
+    "title": "Processos, registros e expedientes ANVISA",
+    "description": "Demonstração narrada em português, com telas reais do sistema e dados fictícios.",
+    "position": 3
+  },
+  {
+    "slug": "projetos",
+    "title": "Projetos e atividades",
+    "description": "Demonstração narrada em português, com telas reais do sistema e dados fictícios.",
+    "position": 4
+  },
+  {
+    "slug": "prazos",
+    "title": "Exigências e prazos",
+    "description": "Demonstração narrada em português, com telas reais do sistema e dados fictícios.",
+    "position": 5
+  },
+  {
+    "slug": "certificados",
+    "title": "Controle de certificados CBPF",
+    "description": "Demonstração narrada em português, com telas reais do sistema e dados fictícios.",
+    "position": 6
+  },
+  {
+    "slug": "documentos",
+    "title": "Carregar documentos, consultar texto e gerenciar versões",
+    "description": "Demonstração narrada em português, com telas reais do sistema e dados fictícios.",
+    "position": 7
+  },
+  {
+    "slug": "dossies",
+    "title": "Dossiês, capítulos, anexos e checklist",
+    "description": "Demonstração narrada em português, com telas reais do sistema e dados fictícios.",
+    "position": 8
+  },
+  {
+    "slug": "comparacao",
+    "title": "Comparação documental por campos",
+    "description": "Demonstração narrada em português, com telas reais do sistema e dados fictícios.",
+    "position": 9
+  },
+  {
+    "slug": "rotulagem",
+    "title": "Rotulagem, identificadores UDI e versões",
+    "description": "Demonstração narrada em português, com telas reais do sistema e dados fictícios.",
+    "position": 10
+  },
+  {
+    "slug": "legislacao",
+    "title": "Legislação e base de conhecimento",
+    "description": "Demonstração narrada em português, com telas reais do sistema e dados fictícios.",
+    "position": 11
+  },
+  {
+    "slug": "revisao",
+    "title": "Revisão técnico-regulatória e demonstração da IA",
+    "description": "Demonstração narrada em português, com telas reais do sistema e dados fictícios.",
+    "position": 12
+  },
+  {
+    "slug": "fabricantes",
+    "title": "Elaboração de e-mails e registro de respostas",
+    "description": "Demonstração narrada em português, com telas reais do sistema e dados fictícios.",
+    "position": 13
+  },
+  {
+    "slug": "relatorios",
+    "title": "Relatórios em Excel, PDF e Word",
+    "description": "Demonstração narrada em português, com telas reais do sistema e dados fictícios.",
+    "position": 14
+  },
+  {
+    "slug": "acessos",
+    "title": "Contas, convites, recuperação e permissões",
+    "description": "Demonstração narrada em português, com telas reais do sistema e dados fictícios.",
+    "position": 15,
+    "roles": [
+      "Administrador"
+    ]
+  },
+  {
+    "slug": "administracao",
+    "title": "Administração dos dados e configuração da IA",
+    "description": "Demonstração narrada em português, com telas reais do sistema e dados fictícios.",
+    "position": 16,
+    "roles": [
+      "Administrador"
+    ]
+  }
+]

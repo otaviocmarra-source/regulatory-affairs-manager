@@ -98,6 +98,34 @@ class LocalTests(unittest.TestCase):
         self.assertEqual(len(exports["Comparação documental"][1]), 0)
         self.assertEqual(len(exports["CBPF"][1]), 1)
 
+    def test_invitation_is_scoped_single_use_and_revocable(self):
+        auth.bootstrap("ficticio-teste-" * 3, "adm_demo", "Admin fictícia", "senha de teste 42")
+        owner = auth.authenticate("adm_demo", "senha de teste 42")
+        code = auth.create_invitation(owner, "convite_demo", "Consulta", [2])
+        self.assertNotIn(code, db.rows("SELECT code_hash FROM invitations")[0]["code_hash"])
+        auth.accept_invitation(code, "convite_demo", "Colaborador fictício", "senha do convite")
+        invited = auth.authenticate("convite_demo", "senha do convite")
+        self.assertEqual(auth.product_grants(invited.id), [2])
+        with self.assertRaises(ValueError):
+            auth.accept_invitation(code, "convite_demo", "Colaborador fictício", "senha do convite")
+        code = auth.create_invitation(owner, "revogado_demo", "Consulta", [])
+        ident = db.rows("SELECT id FROM invitations WHERE username = 'revogado_demo'")[0]["id"]
+        auth.revoke_invitation(owner, ident)
+        with self.assertRaises(ValueError):
+            auth.accept_invitation(code, "revogado_demo", "Colaborador fictício", "senha do convite")
+
+    def test_recovery_rotates_session_and_uses_code_once(self):
+        auth.bootstrap("ficticio-teste-" * 3, "adm_demo", "Admin fictícia", "senha de teste 42")
+        user = auth.authenticate("adm_demo", "senha de teste 42")
+        ticket = auth.begin_session(user)
+        code = "recuperacao-ficticia-" * 3
+        with patch.dict(os.environ, {"RAM_ADMIN_RECOVERY_TOKEN": code}):
+            auth.recover_administrator(code, "adm_demo", "nova senha ficticia")
+            with self.assertRaises(ValueError):
+                auth.recover_administrator(code, "adm_demo", "outra senha ficticia")
+        self.assertIsNone(auth.resolve_session(ticket))
+        self.assertIsNotNone(auth.authenticate("adm_demo", "nova senha ficticia"))
+
     def test_login_rate_limit(self):
         auth.bootstrap("ficticio-teste-" * 3, "adm_demo", "Admin fictícia", "senha de teste 42")
         for _ in range(auth.MAX_FAILURES):

@@ -40,6 +40,13 @@ def sign_in():
                         st.session_state["ram_auth_notice"] = "Conta criada. Entre com seu usuário e senha."
                         st.rerun()
         else:
+            option = st.radio("Acesso", ["Entrar", "Usar convite", "Recuperar senha"], horizontal=True, label_visibility="collapsed")
+            if option == "Usar convite":
+                invitation_form()
+                st.stop()
+            if option == "Recuperar senha":
+                recovery_form()
+                st.stop()
             with st.form("sign_in", clear_on_submit=True):
                 username = st.text_input("Usuário ou e-mail", max_chars=100)
                 password = st.text_input("Senha", type="password", max_chars=128)
@@ -97,7 +104,10 @@ def administration(user):
     ui.heading("Gerenciar acessos", "Cadastre contas individuais, atribua perfis e autorize o acesso por produto.")
     accounts = db.rows("SELECT id, username, display_name, role, active FROM accounts ORDER BY username")
     ui.table(accounts, {"username": "Usuário", "display_name": "Nome", "role": "Perfil", "active": "Conta ativa"})
-    create, edit, audit = st.tabs(["Criar conta", "Permissões e credenciais", "Histórico de contas"], key="accounts_tabs", on_change="rerun")
+    create, edit, invite, audit = st.tabs(
+        ["Criar conta", "Permissões e credenciais", "Convidar colaboradores", "Histórico de contas"],
+        key="accounts_tabs", on_change="rerun",
+    )
     with create:
         with st.form("create_account", clear_on_submit=True):
             username = st.text_input("Usuário ou e-mail *", max_chars=100)
@@ -140,6 +150,8 @@ def administration(user):
                         st.error(str(exc))
                     else:
                         ui.flash("Senha redefinida. As sessões anteriores foram encerradas.")
+    with invite:
+        invite_page(user)
     with audit:
         history = db.rows(
             """SELECT a.action, a.created_at, u.username AS account, actor.username AS actor FROM account_audit a
@@ -147,3 +159,82 @@ def administration(user):
                ORDER BY a.id DESC LIMIT 200"""
         )
         ui.table(history, {"created_at": "Data", "account": "Conta", "actor": "Responsável", "action": "Ação"})
+
+
+
+def invitation_form():
+    with st.form("join_invitation", clear_on_submit=True):
+        st.subheader("Criar conta com convite")
+        code = st.text_input("Código do convite", type="password", max_chars=150).strip()
+        username = st.text_input("Usuário ou e-mail", max_chars=100)
+        name = st.text_input("Nome completo", max_chars=140)
+        password = st.text_input("Senha", type="password", max_chars=128)
+        confirm = st.text_input("Repita a senha", type="password", max_chars=128)
+        if st.form_submit_button("Aceitar convite", type="primary"):
+            try:
+                if password != confirm:
+                    raise ValueError("As senhas precisam ser iguais.")
+                auth.accept_invitation(code, username, name, password)
+            except ValueError as exc:
+                st.error(str(exc))
+            else:
+                st.session_state["ram_auth_notice"] = "Convite aceito. Selecione Entrar para acessar sua conta."
+                st.rerun()
+
+
+def recovery_form():
+    st.info("Colaboradores podem solicitar uma redefinição ao administrador da organização.")
+    if not os.environ.get("RAM_ADMIN_RECOVERY_TOKEN"):
+        return
+    with st.form("recover_owner", clear_on_submit=True):
+        st.subheader("Recuperar conta de administrador")
+        code = st.text_input("Código de recuperação do servidor", type="password", max_chars=180).strip()
+        username = st.text_input("Usuário de administrador", max_chars=100)
+        password = st.text_input("Nova senha", type="password", max_chars=128)
+        confirm = st.text_input("Repita a nova senha", type="password", max_chars=128)
+        if st.form_submit_button("Recuperar conta", type="primary"):
+            try:
+                if password != confirm:
+                    raise ValueError("As senhas precisam ser iguais.")
+                auth.recover_administrator(code, username, password)
+            except ValueError as exc:
+                st.error(str(exc))
+            else:
+                st.session_state["ram_auth_notice"] = "Senha redefinida. Selecione Entrar para acessar sua conta."
+                st.rerun()
+
+
+def invite_page(user):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    products = {row["id"]: f'{row["code"]} · {row["name"]}' for row in ui.product_list()}
+    st.caption("O código pode ser usado uma vez e expira em 48 horas. Compartilhe-o por um canal privado com o colaborador.")
+    with st.form("issue_invitation", clear_on_submit=True):
+        username = st.text_input("Usuário ou e-mail do colaborador *", max_chars=100)
+        role = st.selectbox("Perfil do convite", list(reversed(auth.ROLES)))
+        scope = st.multiselect("Produtos incluídos no convite", products, format_func=lambda ident: products[ident])
+        if st.form_submit_button("Gerar convite", type="primary"):
+            try:
+                code = auth.create_invitation(user, username, role, scope)
+                st.session_state["new_invitation"] = code
+            except ValueError as exc:
+                st.error(str(exc))
+    if code := st.session_state.pop("new_invitation", ""):
+        st.success("Convite gerado. Envie o código e o endereço do aplicativo ao colaborador.")
+        st.code(code, language=None)
+    invited = db.rows("SELECT id, username, role, expires_at, accepted_at, revoked_at FROM invitations ORDER BY id DESC")
+    now = int(time.time())
+    for item in invited:
+        item["expiry"] = datetime.fromtimestamp(item["expires_at"], ZoneInfo("America/Sao_Paulo")).strftime("%d/%m/%Y %H:%M")
+        item["state"] = (
+            "Aceito" if item["accepted_at"] else "Revogado" if item["revoked_at"] else
+            "Expirado" if item["expires_at"] <= now else "Pendente"
+        )
+    ui.table(invited, {"username": "Usuário", "role": "Perfil", "expiry": "Validade", "state": "Situação"})
+    pending = [item for item in invited if item["state"] == "Pendente"]
+    if pending:
+        selected = ui.record_picker("Convite para revogar", pending, lambda row: row["username"], "invite_to_revoke")
+        if st.button("Revogar convite"):
+            auth.revoke_invitation(user, selected["id"])
+            ui.flash("Convite revogado.")

@@ -30,6 +30,7 @@ GROUPS = (
         ("cbpf", "Certificados CBPF", "verified"),
         ("legislacao", "Base de legislação", "menu_book"),
         ("relatorios", "Relatórios", "download"),
+        ("ajuda", "Central de Ajuda e Treinamento", "school"),
     )),
 )
 NAV = {route: (label, icon_name) for _, entries in GROUPS for route, label, icon_name in entries}

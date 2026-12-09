@@ -11,7 +11,7 @@ from typing import Protocol
 import requests
 from cryptography.fernet import Fernet, InvalidToken
 
-from regulatory import db, ui
+from regulatory import auth, db, ui
 
 DEFAULT_MODEL = "gemini-3.1-flash-lite"
 FREE_MODELS = ("gemini-3.1-flash-lite", "gemini-3-flash-preview", "gemini-2.5-flash-lite", "gemini-2.5-flash")
@@ -109,10 +109,12 @@ PROVIDERS = {"gemini": Gemini()}
 
 
 def allowed(settings=None):
-    return (settings or config()).enabled
+    return not auth.production_mode() and (settings or config()).enabled
 
 
 def run(prompt, inputs, *, consent, synthetic, purpose, actor_id=None, schema=None):
+    if auth.production_mode():
+        raise AIError("O Gemini gratuito está disponível no ambiente de demonstração.")
     if not consent or not synthetic:
         raise AIError("A análise externa requer autorização explícita e conteúdo integralmente fictício.")
     day = db.today().isoformat()
@@ -167,6 +169,10 @@ def administration():
     ui.heading("Configuração de inteligência artificial", "Controle a análise externa, a credencial e as cotas de utilização.")
     st.info("No Gemini gratuito, o Google pode usar conteúdo e respostas para aprimorar seus produtos. "
             "A integração externa deste sistema está limitada a dados fictícios. Mantenha o projeto do Google sem faturamento.")
+    if auth.production_mode():
+        st.caption("O Gemini gratuito fica restrito à demonstração. A produção usa leitura e revisão locais e rascunhos editáveis.")
+        st.link_button("Consultar os termos de tratamento de dados", "https://ai.google.dev/gemini-api/terms")
+        return
     settings = config()
     with st.form("ai_settings", clear_on_submit=False):
         st.selectbox("Provedor", ["Google Gemini API"])

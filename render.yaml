@@ -16,5 +16,7 @@ services:
         sync: false
       - key: RAM_SETUP_TOKEN
         generateValue: true
+      - key: RAM_ADMIN_RECOVERY_TOKEN
+        generateValue: true
       - key: RAM_AI_MASTER_KEY
         generateValue: true
