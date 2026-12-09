@@ -1,4 +1,3 @@
-from datetime import date
 import json
 
 import streamlit as st
@@ -52,7 +51,7 @@ def preview(proposal, user):
     data = json.loads(proposal["data_json"])
     baseline = json.loads(proposal["baseline_json"])
     title = f'{label} · {proposal["state"]}'
-    with st.expander(title, expanded=proposal["state"] == "Pendente"):
+    with st.expander(title, expanded=proposal["state"] != "Cancelada"):
         st.caption(f'Interpretação: {proposal["provider"]} · Proposta {ident}')
         st.text("Módulo afetado — " + forms.MODULES.get(baseline.get("module"), "Configurações do Sistema"))
         if previous := baseline.get("previous"):

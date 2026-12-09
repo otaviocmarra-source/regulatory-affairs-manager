@@ -11,7 +11,7 @@ COLUMNS = {
     "code": "Código", "name": "Dispositivo", "technical_name": "Nome técnico", "risk_class": "Classe",
     "holder": "Detentor", "cnpj": "CNPJ", "afe": "AFE", "manufacturer": "Fabricante", "registration_number": "Registro",
     "registration_status": "Situação do registro", "process_number": "Processo ANVISA", "valid_from_label": "Início da vigência",
-    "valid_until_label": "Vencimento", "official_url": "Consulta oficial",
+    "valid_until_label": "Vencimento", "official_url": "Consulta oficial", "updated_at_label": "Última atualização",
 }
 PRODUCT_LABELS = {
     "code": "Código interno (opcional)", "name": "Nome do dispositivo médico *", "risk_class": "Classe de risco *",
@@ -34,6 +34,7 @@ def registry_rows():
     for row in rows:
         for key in ("valid_from", "valid_until"):
             row[f"{key}_label"] = ui.friendly_date(row[key])
+        row["updated_at_label"] = ui.friendly_date(row["updated_at"])
     return rows
 
 

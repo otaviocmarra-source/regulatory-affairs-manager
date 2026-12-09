@@ -305,7 +305,8 @@ def save_registration(values, actor, *, product_id=None, revision=0, product=Non
 
 REGISTRATIONS = """
 SELECT r.*, p.code, p.name, p.risk_class, m.name AS manufacturer, h.name AS holder, h.cnpj, h.afe,
-       t.label AS technical_name, s.label AS registration_status
+       t.label AS technical_name, s.label AS registration_status,
+       (SELECT MAX(e.recorded_at) FROM anvisa_registration_events e WHERE e.product_id = p.id) AS updated_at
 FROM anvisa_registrations r JOIN products p ON p.id = r.product_id
 JOIN manufacturers m ON m.id = p.manufacturer_id
 LEFT JOIN anvisa_holders h ON h.id = r.holder_id
