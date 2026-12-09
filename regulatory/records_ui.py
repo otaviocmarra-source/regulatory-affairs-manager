@@ -3,7 +3,7 @@ from urllib.parse import urlencode, urlsplit
 
 import streamlit as st
 
-from regulatory import db, knowledge, lifecycle_ui, ui
+from regulatory import anvisa_ui, calendar_ui, db, knowledge, lifecycle_ui, ui
 from regulatory.templates import CERT_STATUS, LABEL_STATUS, LAW_STATUS, PROCESS_STATUS, PRODUCT_STATUS, REQUIREMENT_STATUS
 
 
@@ -85,10 +85,10 @@ def first_product():
     with st.form("first_product", clear_on_submit=False):
         st.subheader("Novo produto")
         left, right = st.columns(2)
-        code = left.text_input("Código interno *", max_chars=100).strip()
+        code = left.text_input("Código interno (opcional)", max_chars=100).strip()
         name = right.text_input("Nome comercial do dispositivo *", max_chars=240).strip()
         risk = left.selectbox("Classe de risco *", ("III", "IV"))
-        category = right.text_input("Categoria *", max_chars=160).strip()
+        category = right.text_input("Categoria (opcional)", max_chars=160).strip()
         st.subheader("Fabricante legal")
         left, right = st.columns(2)
         maker = left.text_input("Razão social do fabricante *", max_chars=240).strip()
@@ -100,7 +100,7 @@ def first_product():
                 product = dict(code=code, name=name, risk_class=risk, category=category,
                                status="Em desenvolvimento", owner="", notes="")
                 manufacturer = dict(name=maker, country=country, identifier=identifier, site=site, contact="", notes="")
-                ui.required(product, ("code", "name", "category"))
+                ui.required(product, ("name",))
                 ui.required(manufacturer, ("name", "country"))
                 db.save_product_with_manufacturer(product, manufacturer)
             except ValueError as exc:
@@ -116,8 +116,12 @@ def products(can_edit, admin, account_name):
     makers = manufacturers()
     if admin:
         open_prerequisite("produtos", "+ Novo produto", product_tabs="Produtos")
-    products_tab, manufacturers_tab = ui.tab_group(
-        ["Produtos", "Fabricantes"], key="product_tabs",
+        open_prerequisite("produtos", "Cadastro e Registros ANVISA", product_tabs="Registros ANVISA")
+    labels = ["Produtos", "Fabricantes", "Registros ANVISA"]
+    if admin:
+        labels.extend(("Detentores de registro", "Atributos ANVISA"))
+    products_tab, manufacturers_tab, registry_tab, *master_tabs = ui.tab_group(
+        labels, key="product_tabs",
         default="Fabricantes" if admin and not makers else "Produtos",
     )
     with products_tab:
@@ -143,13 +147,14 @@ def products(can_edit, admin, account_name):
                         current = ui.record_picker("Produto a editar", products, lambda r: f'{r["code"]} · {r["name"]}', "product_edit")
                     valid_makers = makers if admin else [m for m in makers if m["id"] == current["manufacturer_id"]]
                     record_form("products", current, (
-                        field("code", "Código interno *"), field("name", "Nome comercial do dispositivo *"),
+                        field("code", "Código interno (opcional)"), field("name", "Nome comercial do dispositivo *"),
                         field("risk_class", "Classe de risco *", "select", ["III", "IV"]),
-                        field("category", "Categoria *"),
+                        field("category", "Categoria (opcional)"),
                         field("manufacturer_id", "Fabricante legal *", "fk", (valid_makers, lambda r: r["name"])),
                         field("status", "Situação interna", "select", PRODUCT_STATUS), field("owner", "Responsável"),
                         field("notes", "Observações", "area"),
-                    ), "product", ("code", "name", "category", "manufacturer_id"))
+                    ), "product", ("name", "manufacturer_id"),
+                        lambda record: record.update(code=current["code"]) if current and not record["code"] else None)
         if admin:
             lifecycle_ui.removal("products", products, "Excluir produto", actor=account_name)
     with manufacturers_tab:
@@ -164,6 +169,17 @@ def products(can_edit, admin, account_name):
                     field("contact", "Contato"), field("notes", "Observações", "area"),
                 ), "manufacturer", ("name", "country"))
             lifecycle_ui.removal("manufacturers", makers, "Excluir fabricante", actor=account_name)
+    if registry_tab.open:
+        with registry_tab:
+            anvisa_ui.page(ui.product_list(), makers, can_edit, admin, account_name)
+    if admin:
+        holder_tab, attributes_tab = master_tabs
+        if holder_tab.open:
+            with holder_tab:
+                anvisa_ui.master_holders()
+        if attributes_tab.open:
+            with attributes_tab:
+                anvisa_ui.master_options()
 
 
 PROCESS_LIST = """
@@ -204,6 +220,22 @@ def processes(can_edit):
           {"product": "Produto", "subject": "Assunto", "process_number": "Processo", "expediente": "Expediente",
            "registration": "Registro", "protocol_display": "Protocolo", "expiry_display": "Vencimento",
            "status": "Status", "owner": "Responsável"}, process_label, "process", can_edit, editor)
+    with st.expander("Registros ANVISA vinculados ao portfólio"):
+        ui.table(anvisa_ui.registry_rows(), {key: anvisa_ui.COLUMNS[key] for key in (
+            "name", "registration_number", "process_number", "registration_status", "valid_until_label"
+        )})
+
+
+def settings():
+    ui.heading("Configurações do Sistema", "Administre os cadastros mestres, o acesso e os recursos habilitados.")
+    st.subheader("Cadastros e atributos")
+    open_prerequisite("produtos", "Nomes técnicos e situações de registro", product_tabs="Atributos ANVISA")
+    open_prerequisite("produtos", "Detentores de registro", product_tabs="Detentores de registro")
+    open_prerequisite("produtos", "Fabricantes", product_tabs="Fabricantes")
+    st.subheader("Acesso, dados e integrações")
+    open_prerequisite("acessos", "Usuários, permissões e histórico de contas")
+    open_prerequisite("dados", "Administração e autorização de dados")
+    open_prerequisite("ia", "Configurar provedor de inteligência artificial")
 
 
 def requirements(can_edit):
@@ -213,7 +245,7 @@ def requirements(can_edit):
            JOIN products p ON p.id = pr.product_id""", "p.id", suffix="ORDER BY r.due, r.id"
     )
     ui.heading("Exigências e prazos", "Gerencie respostas e consulte a agenda de vencimentos regulatórios.")
-    tasks, agenda = ui.tab_group(["Exigências", "Agenda regulatória"], key="deadline_tabs")
+    tasks, agenda, calendar = ui.tab_group(["Exigências", "Agenda regulatória", "Calendário"], key="deadline_tabs")
     with tasks:
         for row in records:
             row["due_display"] = ui.friendly_date(row["due"])
@@ -242,6 +274,9 @@ def requirements(can_edit):
             entry["situation"] = ui.due_state(entry["due"])
         ui.table(items, {"kind": "Tipo", "title": "Compromisso", "product": "Produto ou fabricante", "deadline": "Data",
                          "situation": "Vencimento"}, "Nenhum vencimento pendente nos próximos 30 dias.")
+    if calendar.open:
+        with calendar:
+            calendar_ui.page()
 
 
 def certificates(can_edit):

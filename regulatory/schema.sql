@@ -35,6 +35,46 @@ CREATE TABLE IF NOT EXISTS processes (
     owner TEXT NOT NULL DEFAULT '',
     notes TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS anvisa_holders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    cnpj TEXT NOT NULL UNIQUE,
+    afe TEXT NOT NULL DEFAULT '',
+    address TEXT NOT NULL DEFAULT '',
+    contact TEXT NOT NULL DEFAULT '',
+    technical_lead TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS anvisa_options (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL CHECK (kind IN ('technical_name', 'registration_status')),
+    label TEXT NOT NULL,
+    normalized TEXT NOT NULL,
+    UNIQUE (kind, normalized)
+);
+CREATE TABLE IF NOT EXISTS anvisa_registrations (
+    product_id INTEGER PRIMARY KEY REFERENCES products(id),
+    holder_id INTEGER REFERENCES anvisa_holders(id),
+    technical_name_id INTEGER REFERENCES anvisa_options(id),
+    registration_status_id INTEGER REFERENCES anvisa_options(id),
+    registration_number TEXT NOT NULL DEFAULT '',
+    process_number TEXT NOT NULL DEFAULT '',
+    valid_from TEXT NOT NULL DEFAULT '',
+    valid_until TEXT NOT NULL DEFAULT '',
+    official_url TEXT NOT NULL DEFAULT '',
+    models TEXT NOT NULL DEFAULT '',
+    ifu_dispatches TEXT NOT NULL DEFAULT '',
+    revision INTEGER NOT NULL DEFAULT 1
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_anvisa_registration_number
+    ON anvisa_registrations(registration_number) WHERE registration_number <> '';
+CREATE TABLE IF NOT EXISTS anvisa_registration_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    actor TEXT NOT NULL,
+    recorded_at TEXT NOT NULL,
+    source TEXT NOT NULL,
+    changes TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS requirements (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     process_id INTEGER NOT NULL REFERENCES processes(id),

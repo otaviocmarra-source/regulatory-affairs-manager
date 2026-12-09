@@ -182,3 +182,11 @@
 @media (max-width:580px) {
     .st-key-dashboard_action [data-testid="stButton"] {justify-content:flex-start;}
 }
+
+.ram-annual {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%, 216px),1fr));gap:12px;margin-bottom:16px}
+.ram-month {border:1px solid #dce5ec;border-radius:12px;padding:10px;background:#fff;color:#19354b}
+.ram-month h3 {font-size:0.94rem;margin:0 0 6px;padding:0;color:#19354b}
+.ram-month table {border-collapse:collapse;width:100%;table-layout:fixed;font-size:0.75rem;text-align:center}
+.ram-month table th,.ram-month table td {border:0;text-align:center;padding:0;height:24px;color:#29475e}
+.ram-month td a {display:inline-block;min-width:1.4rem;line-height:1.35rem;border-radius:4px;color:white;text-decoration:none}
+.ram-month td a:focus-visible {outline:2px solid #19354b;outline-offset:2px}

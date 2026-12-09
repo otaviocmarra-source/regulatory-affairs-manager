@@ -46,13 +46,14 @@ if user:
     accounts_ui.sidebar(user)
 else:
     with st.sidebar:
+        st.button("Configurações do Sistema", key="nav_configuracoes", width="stretch", on_click=ui.navigate, args=("configuracoes",))
         st.button("Administração de dados", key="nav_dados", width="stretch", on_click=ui.navigate, args=("dados",))
         st.button("Configurar IA", key="nav_ia", width="stretch", on_click=ui.navigate, args=("ia",))
 notice = st.session_state.pop("ram_flash", "")
 if notice:
     st.success(notice)
 
-if route in {"dados", "ia", "acessos"} and not admin:
+if route in {"dados", "ia", "acessos", "configuracoes"} and not admin:
     ui.heading("Acesso restrito", "Esta área requer permissão de administração.")
     st.stop()
 
@@ -66,6 +67,8 @@ elif route == "projetos":
     projects_ui.page(can_edit)
 elif route == "prazos":
     records_ui.requirements(can_edit)
+elif route == "configuracoes":
+    records_ui.settings()
 elif route == "documentos":
     documents_ui.documents(can_edit, name)
 elif route == "dossies":

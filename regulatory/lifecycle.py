@@ -12,6 +12,7 @@ DEPENDENCIES = {
         ("processes", "product_id"), ("chapters", "product_id"), ("documents", "product_id"),
         ("findings", "product_id"), ("labels", "product_id"), ("projects", "product_id"),
         ("analysis_runs", "product_id"), ("communications", "product_id"), ("product_grants", "product_id"),
+        ("anvisa_registrations", "product_id"), ("anvisa_registration_events", "product_id"),
     ),
     "manufacturers": (("products", "manufacturer_id"), ("certificates", "manufacturer_id"), ("communications", "manufacturer_id")),
     "versions": (("findings", "version_a"), ("findings", "version_b"), ("labels", "version_id"), ("annexes", "version_id")),

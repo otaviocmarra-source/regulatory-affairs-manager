@@ -5,6 +5,7 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import psycopg
@@ -131,6 +132,8 @@ def save_into(con, table, record, record_id=None, *, expected=None):
         raise ValueError("O registro possui campos incompletos.")
     values = [record[col] for col in columns]
     if record_id is None:
+        if table == "products" and not record["code"]:
+            values[columns.index("code")] = f"RAM-{uuid4().hex[:16].upper()}"
         marks = ", ".join("?" for _ in columns)
         return con.execute(f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({marks}) RETURNING id", values).fetchone()[0]
     filters = ["id = ?"]

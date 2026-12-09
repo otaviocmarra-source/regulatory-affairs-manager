@@ -68,6 +68,8 @@ def sidebar(user):
                        f'<br>{ui.h(user.role)}</div>')
         st.button("Minha conta", key="nav_conta", width="stretch", on_click=ui.navigate, args=("conta",))
         if user.can_admin:
+            st.button("Configurações do Sistema", key="nav_configuracoes", width="stretch",
+                      on_click=ui.navigate, args=("configuracoes",))
             st.button("Administração de dados", key="nav_dados", width="stretch", on_click=ui.navigate, args=("dados",))
             st.button("Configurar IA", key="nav_ia", width="stretch", on_click=ui.navigate, args=("ia",))
             st.button("Gerenciar acessos", key="nav_acessos", width="stretch",

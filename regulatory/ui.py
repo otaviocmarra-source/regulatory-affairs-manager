@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 import pandas as pd
 import streamlit as st
 
-from regulatory import db
+from regulatory import auth, db
 from regulatory.icons import icon, navigation_styles
 
 
@@ -36,7 +36,8 @@ GROUPS = (
 )
 NAV = {route: (label, icon_name) for _, entries in GROUPS for route, label, icon_name in entries}
 NAV.update(conta=("Minha conta", "person"), acessos=("Gerenciar acessos", "admin_panel_settings"),
-           ia=("Configurar IA", "smart_toy"), dados=("Administração de dados", "database"))
+           ia=("Configurar IA", "smart_toy"), dados=("Administração de dados", "database"),
+           configuracoes=("Configurações do Sistema", "admin_panel_settings"))
 SCOPE = ContextVar("ram_product_scope", default=None)
 
 
@@ -92,7 +93,7 @@ def navigation():
         storage = "Banco compartilhado" if db.database_url() else "Armazenamento local"
         render_html(f'<div class="ram-sidebar-footer"><span class="ram-dot"></span> &nbsp; {storage} · v1.0</div>')
     demo = db.rows("SELECT value FROM settings WHERE key = 'initialized'")[0]["value"].startswith("demo")
-    tag = "Ambiente demonstrativo" if demo else ("Ambiente de produção" if db.database_url() else "Ambiente local")
+    tag = "Ambiente demonstrativo" if demo else ("Ambiente de produção" if auth.production_mode() else "Ambiente local")
     render_html(
         f'<div class="ram-top"><span>{icon("grid_view")} Área regulatória <span class="ram-sep">/</span>'
         f'<b>{h(NAV[current][0])}</b></span><span class="ram-env"><span class="ram-dot"></span>{h(tag)}</span></div>'
@@ -258,35 +259,51 @@ def version_label(row):
     return f'{row["kind"]} · {row["title"]} · v{row["version"]}'
 
 
-def upcoming():
+def scheduled_deadlines():
     requirements = scoped(
-        """SELECT r.title, r.due, p.name AS product, 'Exigência' AS kind
+        """SELECT r.title, r.due, p.name AS product, 'Exigência' AS kind, m.name AS manufacturer, r.owner
            FROM requirements r JOIN processes pr ON pr.id = r.process_id
-           JOIN products p ON p.id = pr.product_id""", "p.id", condition="r.status IN ('Aberta', 'Em elaboração')"
+           JOIN products p ON p.id = pr.product_id JOIN manufacturers m ON m.id = p.manufacturer_id""",
+        "p.id", condition="r.status IN ('Aberta', 'Em elaboração') AND r.due != ''"
     )
     maker_filter, maker_ids = restriction("pm.id")
     allowed_makers = "1 = 1" if SCOPE.get() is None else (
         f"EXISTS(SELECT 1 FROM products pm WHERE pm.manufacturer_id = m.id AND {maker_filter})"
     )
     certificates = db.rows(
-        """SELECT 'Vencimento de CBPF' AS title, c.expiry AS due, m.name AS product, 'CBPF' AS kind
+        """SELECT 'Vencimento de CBPF' AS title, c.expiry AS due, m.name AS product, 'CBPF' AS kind,
+                  m.name AS manufacturer, '' AS owner
            FROM certificates c JOIN manufacturers m ON m.id = c.manufacturer_id
            WHERE c.status = 'Emitido' AND c.expiry != ''""" + f" AND {allowed_makers}", maker_ids,
     )
     registrations = scoped(
-        """SELECT 'Vencimento de registro' AS title, MAX(pr.registration_expiry) AS due, p.name AS product, 'Registro' AS kind
-           FROM processes pr JOIN products p ON p.id = pr.product_id""", "p.id",
-        condition="pr.status = 'Deferido' AND pr.registration != '' AND pr.registration_expiry != ''",
-        suffix="GROUP BY p.id, pr.registration",
+        """SELECT 'Vencimento de registro' AS title, MAX(pr.registration_expiry) AS due, p.name AS product, 'Registro' AS kind,
+                  m.name AS manufacturer, MAX(pr.owner) AS owner
+           FROM processes pr JOIN products p ON p.id = pr.product_id JOIN manufacturers m ON m.id = p.manufacturer_id""", "p.id",
+        condition="""pr.status = 'Deferido' AND pr.registration != '' AND pr.registration_expiry != ''
+                     AND NOT EXISTS (SELECT 1 FROM anvisa_registrations ar WHERE ar.product_id = p.id
+                                     AND ar.registration_number = pr.registration AND ar.valid_until != '')""",
+        suffix="GROUP BY p.id, pr.registration, m.name",
+    )
+    registry_dates = scoped(
+        """SELECT 'Vencimento informado na ficha ANVISA' AS title, ar.valid_until AS due, p.name AS product,
+                  'Registro' AS kind, m.name AS manufacturer, p.owner
+           FROM anvisa_registrations ar JOIN products p ON p.id = ar.product_id JOIN manufacturers m ON m.id = p.manufacturer_id""",
+        "p.id", condition="ar.valid_until != ''",
     )
     activities = scoped(
-        """SELECT a.title, a.due, pr.name AS product, 'Atividade' AS kind FROM activities a
-           JOIN projects pr ON pr.id = a.project_id""", "pr.product_id",
+        """SELECT a.title, a.due, p.name AS product, 'Atividade' AS kind, m.name AS manufacturer, a.owner
+           FROM activities a JOIN projects pr ON pr.id = a.project_id
+           JOIN products p ON p.id = pr.product_id JOIN manufacturers m ON m.id = p.manufacturer_id""", "pr.product_id",
         condition="a.due != '' AND a.status IN ('Pendente', 'Em andamento', 'Aguardando terceiros')",
     )
-    cutoff = (db.today() + timedelta(days=30)).isoformat()
-    return sorted([row for row in requirements + certificates + registrations + activities if row["due"] <= cutoff],
+    return sorted(requirements + certificates + registrations + registry_dates + activities,
                   key=lambda row: (row["due"], row["kind"], row["title"]))
+
+
+def upcoming():
+    cutoff = (db.today() + timedelta(days=30)).isoformat()
+    return [row for row in scheduled_deadlines() if row["due"] <= cutoff]
 
 
 def metric(label, value, note, glyph, color):
