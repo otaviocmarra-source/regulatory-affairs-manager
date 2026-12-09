@@ -51,3 +51,54 @@ Defina `RAM_TEST_POSTGRES_URL` para incluir o teste de concorrência em uma base
 ## Vídeos de treinamento
 
 Os tutoriais foram gravados nas telas de teste e narrados localmente com Piper em português do Brasil. Incluem legendas WebVTT. A demonstração de IA indica quando a análise está em modo simulado. Os arquivos de vídeo enviados por administradores são armazenados no banco persistente.
+
+## Formulários personalizados
+
+Administradores podem abrir **+ Adicionar novo critério** na ficha ou em
+**Configurações do Sistema → Formulários personalizados**. Crie critérios, quadros,
+seções ou tabelas, altere títulos e organize a ordem por arraste, setas ou posição.
+Use **Salvar configuração do formulário** para publicar a estrutura para todo o módulo.
+Use **Salvar cadastro** para gravar os valores de um registro. Os históricos ficam
+no banco do aplicativo e a restauração cria uma nova versão. A publicação verifica
+a compatibilidade dos valores existentes antes de alterar tipos ou opções.
+
+Produtos e fabricantes têm estruturas independentes. Os campos de origem mantêm os
+tipos exigidos pelos relacionamentos do sistema. Critérios vinculados guardam a
+referência do cadastro e exibem seu nome atual. Os campos calculados aceitam
+operações aritméticas sobre os códigos dos critérios numéricos. O preenchimento
+assistido usa leitura local de texto rotulado, com revisão antes de salvar.
+Anexos ficam sob as permissões do aplicativo e as regras de autorização de arquivos.
+
+## Conectar ChatGPT
+
+O conector remoto MCP utiliza o fluxo oficial OAuth com PKCE. Em produção, o
+endereço é `https://regulatory-affairs-manager.onrender.com/mcp`. Para um teste
+local autenticado, defina `RAM_MCP_ORIGIN` com a origem sem barra final, por
+exemplo `http://127.0.0.1:3051`.
+
+Na barra superior do site, clique em **Conectar ChatGPT** e siga o procedimento de
+instalação em [Plugins do ChatGPT](https://chatgpt.com/plugins). A criação de plugins
+personalizados depende do plano, da conta e das políticas do workspace. O site mostra
+as conexões autorizadas e permite revogá-las. Cada chamada verifica o escopo vigente
+da conta e registra a operação com data, usuário e conexão, sem guardar os argumentos.
+O limite inicial é de 60 consultas por hora, por conta.
+
+As ferramentas publicadas consultam produtos e prazos. Administradores também podem
+consultar a estrutura dos formulários. O conector não inclui conteúdo documental
+nem executa alterações. O uso da assinatura dentro do site depende da elegibilidade
+e do [registro de cliente no Sign in with ChatGPT](https://developers.openai.com/siwc/request-client-id).
+A API com chave tem faturamento separado e esta modalidade não é usada pelo conector.
+
+O **Assistente Regulatório IA** no site tem histórico por conta. O modo local
+interpreta pedidos comuns e cria propostas para cadastrar produtos, fabricantes,
+projetos e eventos, atualizar a situação de um processo e editar critérios ou
+quadros. Uma proposta só altera o banco após confirmação na interface. Consultas
+respeitam as concessões de produto e o histórico de operações está em
+**Configurações do Sistema → Acesso e integrações**.
+
+A conexão opcional da OpenAI API é cadastrada por um administrador. A chave é
+criptografada com a proteção de credenciais já configurada no servidor. O teste
+da conexão consulta o catálogo de modelos sem gerar conteúdo. A geração no chat
+só é oferecida após configurar a chave, com confirmação explícita por chamada,
+limites por dia e mês e entrada fictícia. Anexos são processados apenas localmente
+e continuam sujeitos à autorização de arquivos do ambiente.

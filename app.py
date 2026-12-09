@@ -3,7 +3,7 @@ import logging
 import streamlit as st
 from starlette.routing import Route
 
-from regulatory import session_routes
+from regulatory import chatgpt_mcp, session_routes
 
 def show_script_error(error):
     logging.getLogger(__name__).error("Falha ao executar o aplicativo", exc_info=error)
@@ -16,6 +16,14 @@ app = st.App(
     on_script_error=show_script_error,
     routes=[
         Route("/api/session/login", session_routes.login, methods=["POST"]),
+        Route("/api/form-attachment", session_routes.form_attachment),
         Route("/api/session/logout", session_routes.logout, methods=["POST"]),
+        Route("/mcp", chatgpt_mcp.mcp, methods=["GET", "POST", "DELETE"]),
+        Route("/.well-known/oauth-protected-resource", chatgpt_mcp.resource_metadata),
+        Route("/.well-known/oauth-protected-resource/mcp", chatgpt_mcp.resource_metadata),
+        Route("/.well-known/oauth-authorization-server", chatgpt_mcp.auth_metadata),
+        Route("/oauth/register", chatgpt_mcp.register, methods=["POST"]),
+        Route("/oauth/authorize", chatgpt_mcp.authorize, methods=["GET", "POST"]),
+        Route("/oauth/token", chatgpt_mcp.token_endpoint, methods=["POST"]),
     ],
 )

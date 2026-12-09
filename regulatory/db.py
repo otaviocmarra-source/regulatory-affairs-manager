@@ -28,6 +28,11 @@ TABLES = {
                "status", "reviewer", "review_date", "notes"),
     "projects": ("product_id", "name", "objective", "status", "owner", "started", "deadline"),
     "activities": ("project_id", "process_id", "title", "status", "owner", "due", "notes"),
+    "product_models": ("product_id", "name", "code", "presentation", "gtin", "udi"),
+    "manufacturing_sites": ("manufacturer_id", "name", "legal_name", "address", "country", "city", "identifier", "activities"),
+    "cbpf_requests": ("manufacturer_id", "site_id", "process_number", "expediente", "subject", "request_type", "protocol_date",
+                      "request_status", "queue_position", "updated_at", "official_url", "notes"),
+    "calendar_events": ("product_id", "title", "due", "owner", "notes"),
     "laws": ("identifier", "title", "source", "url", "published", "effective", "ended", "verified", "status", "notes"),
 }
 
@@ -166,7 +171,7 @@ def save_into(con, table, record, record_id=None, *, expected=None):
     return record_id
 
 
-def save(table, record, record_id=None, *, expected=None):
+def save(table, record, record_id=None, *, expected=None, custom=None):
     with connect() as con:
         lock_write(con, "manufacturer_registry" if table == "manufacturers" else f"record:{table}:{record_id}")
         if table == "activities" and record["process_id"]:
@@ -176,6 +181,10 @@ def save(table, record, record_id=None, *, expected=None):
             ).fetchone()
             if not valid:
                 raise ValueError("Selecione um processo vinculado ao produto do projeto.")
+        if table == "cbpf_requests" and record["site_id"] is not None:
+            site = con.execute("SELECT manufacturer_id FROM manufacturing_sites WHERE id = ?", (record["site_id"],)).fetchone()
+            if not site or site["manufacturer_id"] != record["manufacturer_id"]:
+                raise ValueError("Selecione uma unidade fabril do próprio fabricante.")
         if table == "labels" and record["version_id"]:
             version = con.execute(
                 """SELECT d.product_id, d.kind FROM versions v JOIN documents d ON d.id = v.document_id WHERE v.id = ?""",
@@ -183,7 +192,11 @@ def save(table, record, record_id=None, *, expected=None):
             ).fetchone()
             if not version or version["product_id"] != record["product_id"] or version["kind"] != "Rotulagem":
                 raise ValueError("Vincule uma versão de rotulagem do produto selecionado.")
-        return save_into(con, table, record, record_id, expected=expected)
+        ident = save_into(con, table, record, record_id, expected=expected)
+        if custom is not None:
+            from regulatory import form_config
+            form_config.save_values(con, table, ident, custom)
+        return ident
 
 
 def save_product_with_manufacturer(product, manufacturer):

@@ -3,7 +3,7 @@ from urllib.parse import urlencode, urlsplit
 
 import streamlit as st
 
-from regulatory import anvisa_ui, calendar_ui, db, knowledge, lifecycle_ui, ui
+from regulatory import anvisa, anvisa_ui, assistant_ui, calendar_ui, db, form_config, forms_ui, knowledge, lifecycle_ui, portfolio_ui, ui
 from regulatory.templates import CERT_STATUS, LABEL_STATUS, LAW_STATUS, PROCESS_STATUS, PRODUCT_STATUS, REQUIREMENT_STATUS
 
 
@@ -16,7 +16,7 @@ def open_prerequisite(page, label, **filters):
     st.html(f'<a class="ram-textlink" href="?{ui.h(query)}" target="_self">{ui.h(label)}{ui.icon("arrow_forward")}</a>')
 
 
-def record_form(table, current, fields, prefix, required, prepare=None):
+def record_form(table, current, fields, prefix, required, prepare=None, *, suggestions=None, custom_suggestions=None):
     ident = current.get("id")
     baseline_key = f"ram_edit_baseline_{prefix}"
     revision_key = f"ram_form_revision_{prefix}"
@@ -27,38 +27,48 @@ def record_form(table, current, fields, prefix, required, prepare=None):
         st.session_state[baseline_key] = dict(current)
     original = st.session_state.get(baseline_key)
     expected = {key: original[key] for key in db.TABLES[table]} if original else None
-    shown = original or current
+    shown = {**(original or current), **(suggestions or {})}
     revision = st.session_state.get(revision_key, 0)
+    layout, extra = None, None
+    if table in form_config.MODULES:
+        forms_ui.open_editor(table, {key: label for key, label, _, _ in fields}, prefix)
+        layout, saved_extra = form_config.open_record(table, ident)
+        extra = st.session_state.setdefault(f"{baseline_key}_{ident}_{revision}_{layout.revision}", saved_extra)
 
     def reset_editor():
         st.session_state.pop(baseline_key, None)
         st.session_state[revision_key] = revision + 1
 
-    with st.form(f"{prefix}_{ident}_{revision}"):
+    with st.form(f"{prefix}_{ident}_{revision}_{layout.revision if layout else 0}"):
         columns = st.columns(2)
         values = {}
         for index, (key, label, kind, options) in enumerate(fields):
+            if layout:
+                label = layout.titles.get(key, label)
+            widget_key = f"ram_input_{prefix}_{ident}_{revision}_{layout.revision if layout else 0}_{key}"
             with columns[index % 2]:
                 if kind == "date":
-                    value = ui.date_input(label, shown, key)
+                    value = ui.date_input(label, shown, key, widget_key=widget_key)
                 elif kind == "select":
-                    value = ui.select_value(label, options, shown, key)
+                    value = ui.select_value(label, options, shown, key, widget_key=widget_key)
                 elif kind in ("fk", "optional_fk"):
-                    match = ui.record_picker(label, options[0], options[1], f"{prefix}_{key}_{ident}_{revision}",
+                    match = ui.record_picker(label, options[0], options[1], widget_key,
                                              selected=shown.get(key), placeholder="Opcional" if kind == "optional_fk" else None)
                     value = match["id"] if match else None
                 else:
                     value = ui.text_input(label, shown, key, area=kind == "area",
-                                          max_chars=2500 if kind == "area" else 500)
+                                          max_chars=2500 if kind == "area" else 500, widget_key=widget_key)
                 values[key] = value
+        custom = forms_ui.render(table, layout, extra, f"{prefix}_{ident}_{revision}_{layout.revision}",
+                                 proposed=custom_suggestions, record_id=ident) if layout else None
         save, cancel = st.columns(2)
-        saved = save.form_submit_button("Salvar alterações" if ident else "Salvar registro", type="primary")
+        saved = save.form_submit_button("Salvar alterações" if ident else "Salvar cadastro" if layout else "Salvar registro", type="primary")
         cancelled = cancel.form_submit_button("Cancelar")
     if cancelled:
         reset_editor()
         ui.flash("Alterações descartadas.")
     if saved:
-        ui.save_record(table, current, values, required, prepare=prepare, expected=expected, on_saved=reset_editor)
+        ui.save_record(table, current, values, required, prepare=prepare, expected=expected, on_saved=reset_editor, custom=custom)
 
 
 def panel(title, description, records, columns, formatter, prefix, can_edit, editor, *, hide_table=False):
@@ -67,7 +77,7 @@ def panel(title, description, records, columns, formatter, prefix, can_edit, edi
         ui.table(records, columns)
     if can_edit:
         with st.expander("Cadastrar ou editar", expanded=True):
-            current = ui.edit_picker(records, formatter, f"{prefix}_edit")
+            current = ui.edit_picker(records, formatter, f"{prefix}_edit", query_key="processo" if prefix == "process" else None)
             editor(current)
 
 
@@ -80,106 +90,96 @@ def manufacturers():
                      "p.id", suffix="ORDER BY m.name, m.id")
 
 
-def first_product():
-    st.info("Cadastre o primeiro produto e seu fabricante no mesmo formulário.")
-    with st.form("first_product", clear_on_submit=False):
-        st.subheader("Novo produto")
-        left, right = st.columns(2)
-        code = left.text_input("Código interno (opcional)", max_chars=100).strip()
-        name = right.text_input("Nome comercial do dispositivo *", max_chars=240).strip()
-        risk = left.selectbox("Classe de risco *", ("III", "IV"))
-        category = right.text_input("Categoria (opcional)", max_chars=160).strip()
-        st.subheader("Fabricante legal")
-        left, right = st.columns(2)
-        maker = left.text_input("Razão social do fabricante *", max_chars=240).strip()
-        country = right.text_input("País *", max_chars=100).strip()
-        identifier = left.text_input("CNPJ ou código único ANVISA", max_chars=60).strip()
-        site = right.text_input("Endereço da unidade fabril", max_chars=500).strip()
-        if st.form_submit_button("Cadastrar produto e fabricante", type="primary"):
-            try:
-                product = dict(code=code, name=name, risk_class=risk, category=category,
-                               status="Em desenvolvimento", owner="", notes="")
-                manufacturer = dict(name=maker, country=country, identifier=identifier, site=site, contact="", notes="")
-                ui.required(product, ("name",))
-                ui.required(manufacturer, ("name", "country"))
-                db.save_product_with_manufacturer(product, manufacturer)
-            except ValueError as exc:
-                st.error(str(exc))
-            except db.INTEGRITY_ERRORS:
-                st.error("Confira se o código interno já está em uso. O fabricante e o produto não foram gravados.")
-            else:
-                ui.flash("Produto e fabricante cadastrados.")
+MANUFACTURER_FIELDS = (
+    field("name", "Razão social do fabricante *"), field("country", "País *"),
+    field("identifier", "CNPJ ou código único ANVISA"), field("site", "Endereço da unidade fabril"),
+    field("contact", "Contato"), field("notes", "Observações", "area"),
+)
 
 
 def products(can_edit, admin, account_name):
-    ui.heading("Produtos e fabricantes", "Mantenha o portfólio de classes III e IV e os dados dos estabelecimentos fabris.")
+    ui.heading("Produtos e fabricantes", "Consulte os dispositivos, seus registros e o acompanhamento dos fabricantes.")
     makers = manufacturers()
-    if admin:
-        open_prerequisite("produtos", "+ Novo produto", product_tabs="Produtos")
-        open_prerequisite("produtos", "Cadastro e Registros ANVISA", product_tabs="Registros ANVISA")
-    labels = ["Produtos", "Fabricantes", "Registros ANVISA"]
-    if admin:
-        labels.extend(("Detentores de registro", "Atributos ANVISA"))
-    products_tab, manufacturers_tab, registry_tab, *master_tabs = ui.tab_group(
-        labels, key="product_tabs",
-        default="Fabricantes" if admin and not makers else "Produtos",
+    products_tab, manufacturers_tab = ui.tab_group(["Produtos", "Fabricantes"], key="product_tabs", default="Produtos")
+    if products_tab.open:
+        with products_tab:
+            products = ui.product_list()
+            by_id = {entry["product_id"]: entry for entry in anvisa_ui.registry_rows()}
+            search = ui.draft_text("Buscar por produto, código ou fabricante", "busca_produtos", multiline=False,
+                                   placeholder="Digite um termo").strip().casefold()
+            catalog = [{**row, **by_id.get(row["id"], {})} for row in products
+                       if any(search in row[key].casefold() for key in ("name", "code", "manufacturer"))]
+            anvisa_ui.page(products, makers, can_edit, admin, account_name, catalog=catalog)
+            if admin:
+                lifecycle_ui.removal("products", products, "Excluir produto", actor=account_name)
+    if manufacturers_tab.open:
+        with manufacturers_tab:
+            ui.table(makers, {"name": "Razão social do fabricante", "country": "País", "identifier": "Identificador",
+                             "site": "Unidade fabril", "contact": "Contato", "notes": "Observações"})
+            current = ui.edit_picker(makers, lambda row: row["name"], "manufacturer_edit", query_key="fabricante") if admin else ui.record_picker(
+                "Fabricante", makers, lambda row: row["name"], "manufacturer_view")
+            if admin:
+                layout = form_config.structure("manufacturers")
+                parsed = anvisa_ui.pasted_fields(layout, "maker_assist", manufacturer=True)
+                src_keys = {"name": "maker_name", "country": "country", "identifier": "identifier",
+                            "site": "maker_address", "contact": "maker_contact"}
+                guesses = {key: parsed[source] for key, source in src_keys.items() if source in parsed}
+                if "name" not in guesses and parsed.get("manufacturer"):
+                    guesses["name"] = parsed["manufacturer"]
+                if "site" not in guesses and parsed.get("site"):
+                    guesses["site"] = parsed["site"]
+                record_form("manufacturers", current, MANUFACTURER_FIELDS,
+                            f'manufacturer_{st.session_state.get("maker_assist_import_revision", 0)}',
+                            ("name", "country"), suggestions=guesses, custom_suggestions=parsed)
+                lifecycle_ui.removal("manufacturers", makers, "Excluir fabricante", actor=account_name)
+            elif current:
+                layout, values = form_config.open_record("manufacturers", current["id"])
+                forms_ui.render("manufacturers", layout, values, f'maker_view_{current["id"]}',
+                                read_only=True, record_id=current["id"])
+            if current:
+                manufacturer_details(current, admin)
+
+
+def manufacturer_details(maker, admin):
+    ident = maker["id"]
+    lines = ui.scoped(
+        "SELECT p.id, p.code, p.name, p.risk_class, p.status FROM products p", "p.id",
+        condition="p.manufacturer_id = ?", params=(ident,), suffix="ORDER BY p.name",
     )
-    with products_tab:
-        products = ui.product_list()
-        search = ui.draft_text("Buscar por produto, código ou fabricante", "busca_produtos", multiline=False, placeholder="Digite um termo")
-        q = search.strip().casefold()
-        filtered = [r for r in products if any(q in r[key].casefold() for key in ("name", "code", "manufacturer"))]
-        ui.table(filtered, {"code": "Código", "name": "Produto", "risk_class": "Classe", "category": "Categoria",
-                            "manufacturer": "Fabricante", "status": "Status", "owner": "Responsável"})
-        if can_edit:
-            if not makers:
-                if admin:
-                    first_product()
-                else:
-                    st.info("Solicite ao administrador acesso a um produto para editar seu cadastro.")
-            else:
-                with st.expander("Cadastrar ou editar produto", expanded=True):
-                    if admin:
-                        current = ui.edit_picker(products, lambda r: f'{r["code"]} · {r["name"]}', "product_edit")
-                    elif not products:
-                        return
-                    else:
-                        current = ui.record_picker("Produto a editar", products, lambda r: f'{r["code"]} · {r["name"]}', "product_edit")
-                    valid_makers = makers if admin else [m for m in makers if m["id"] == current["manufacturer_id"]]
-                    record_form("products", current, (
-                        field("code", "Código interno (opcional)"), field("name", "Nome comercial do dispositivo *"),
-                        field("risk_class", "Classe de risco *", "select", ["III", "IV"]),
-                        field("category", "Categoria (opcional)"),
-                        field("manufacturer_id", "Fabricante legal *", "fk", (valid_makers, lambda r: r["name"])),
-                        field("status", "Situação interna", "select", PRODUCT_STATUS), field("owner", "Responsável"),
-                        field("notes", "Observações", "area"),
-                    ), "product", ("name", "manufacturer_id"),
-                        lambda record: record.update(code=current["code"]) if current and not record["code"] else None)
-        if admin:
-            lifecycle_ui.removal("products", products, "Excluir produto", actor=account_name)
-    with manufacturers_tab:
-        ui.table(makers, {"name": "Razão social do fabricante", "country": "País", "identifier": "Identificador",
-                         "site": "Unidade fabril", "contact": "Contato", "notes": "Observações"})
-        if admin:
-            with st.expander("Cadastrar ou editar fabricante", expanded=True):
-                current = ui.edit_picker(makers, lambda r: r["name"], "manufacturer_edit")
-                record_form("manufacturers", current, (
-                    field("name", "Razão social do fabricante *"), field("country", "País *"),
-                    field("identifier", "CNPJ ou identificador"), field("site", "Endereço da unidade fabril"),
-                    field("contact", "Contato"), field("notes", "Observações", "area"),
-                ), "manufacturer", ("name", "country"))
-            lifecycle_ui.removal("manufacturers", makers, "Excluir fabricante", actor=account_name)
-    if registry_tab.open:
-        with registry_tab:
-            anvisa_ui.page(ui.product_list(), makers, can_edit, admin, account_name)
-    if admin:
-        holder_tab, attributes_tab = master_tabs
-        if holder_tab.open:
-            with holder_tab:
-                anvisa_ui.master_holders()
-        if attributes_tab.open:
-            with attributes_tab:
-                anvisa_ui.master_options()
+    portfolio_ui.profile(maker, admin)
+    units = portfolio_ui.sites(maker, lines, admin)
+    portfolio_ui.cbpf_requests(maker, units, admin)
+    with st.expander("Produtos e registros ANVISA vinculados"):
+        registry = {row["product_id"]: row for row in anvisa_ui.registry_rows()}
+        ui.table([line | registry.get(line["id"], {}) for line in lines],
+                 {"name": "Produto", "registration_number": "Registro", "registration_status": "Situação do registro",
+                  "valid_until_label": "Vencimento"}, "Nenhum produto vinculado.")
+    with st.expander("Certificações de boas práticas"):
+        ui.table(db.rows("SELECT * FROM certificates WHERE manufacturer_id = ? ORDER BY id DESC", (ident,)),
+                 {"identifier": "Certificado", "status": "Situação da certificação", "scope": "Escopo", "expiry": "Vencimento"},
+                 "Nenhuma certificação vinculada.")
+        open_prerequisite("cbpf", "Abrir certificados CBPF")
+    sources = (
+        ("Projetos em andamento", "SELECT x.name, x.deadline, x.status FROM projects x JOIN products p ON x.product_id=p.id",
+         "x.status NOT IN ('Concluído', 'Arquivado')", {"name": "Projeto", "deadline": "Prazo", "status": "Situação"}),
+        ("Processos e expedientes", "SELECT x.subject, x.process_number, x.expediente, x.status FROM processes x JOIN products p ON x.product_id=p.id",
+         "1 = 1", {"subject": "Processo", "process_number": "Número", "expediente": "Expediente", "status": "Situação"}),
+        ("Exigências", "SELECT x.title, x.due, x.status FROM requirements x JOIN processes pr ON x.process_id=pr.id JOIN products p ON pr.product_id=p.id",
+         "1 = 1", {"title": "Exigência", "due": "Prazo", "status": "Situação"}),
+        ("Documentos recebidos", "SELECT x.title, x.kind FROM documents x JOIN products p ON x.product_id=p.id",
+         "1 = 1", {"title": "Documento", "kind": "Tipo"}),
+        ("Pendências", "SELECT x.title, x.due, x.status FROM activities x JOIN projects pr ON x.project_id=pr.id JOIN products p ON pr.product_id=p.id",
+         "x.status NOT IN ('Concluída', 'Cancelada')", {"title": "Atividade", "due": "Prazo", "status": "Situação"}),
+        ("Histórico de comunicações", "SELECT x.subject, x.direction, x.created_at FROM communications x JOIN products p ON x.product_id=p.id",
+         "x.manufacturer_id = p.manufacturer_id", {"subject": "Assunto", "direction": "Direção", "created_at": "Data"}),
+    )
+    with st.expander("Acompanhamento do fabricante"):
+        # The visibility condition avoids loading links when the collapsed panel has not been opened.
+        show = st.checkbox("Carregar atividades e documentos vinculados", key=f"maker_follow_{ident}")
+        if show:
+            for title, query, condition, columns in sources:
+                st.subheader(title)
+                ui.table(ui.scoped(query, "p.id", condition=f"p.manufacturer_id = ? AND {condition}", params=(ident,)), columns)
 
 
 PROCESS_LIST = """
@@ -227,15 +227,31 @@ def processes(can_edit):
 
 
 def settings():
-    ui.heading("Configurações do Sistema", "Administre os cadastros mestres, o acesso e os recursos habilitados.")
-    st.subheader("Cadastros e atributos")
-    open_prerequisite("produtos", "Nomes técnicos e situações de registro", product_tabs="Atributos ANVISA")
-    open_prerequisite("produtos", "Detentores de registro", product_tabs="Detentores de registro")
-    open_prerequisite("produtos", "Fabricantes", product_tabs="Fabricantes")
-    st.subheader("Acesso, dados e integrações")
-    open_prerequisite("acessos", "Usuários, permissões e histórico de contas")
-    open_prerequisite("dados", "Administração e autorização de dados")
-    open_prerequisite("ia", "Configurar provedor de inteligência artificial")
+    ui.heading("Configurações do Sistema", "Administre os cadastros mestres, os formulários e as permissões.")
+    settings_tab, master_tab, custom_tab = ui.tab_group(
+        ["Acesso e integrações", "Gestão de Atributos e Cadastros Mestres", "Formulários personalizados"], key="settings_tabs",
+    )
+    if settings_tab.open:
+        with settings_tab:
+            open_prerequisite("acessos", "Usuários, permissões e histórico de contas")
+            open_prerequisite("dados", "Administração e autorização de dados")
+            open_prerequisite("ia", "Configurar provedor de inteligência artificial")
+            open_prerequisite("chatgpt", "Gerenciar conexão com o ChatGPT")
+            with st.expander("Histórico de operações do assistente"):
+                assistant_ui.audit()
+    if master_tab.open:
+        with master_tab:
+            selected = st.selectbox("Cadastro mestre", ("Atributos ANVISA", "Detentores de registro", "Fabricantes"))
+            if selected == "Atributos ANVISA":
+                anvisa_ui.master_options()
+            elif selected == "Detentores de registro":
+                anvisa_ui.master_holders()
+            else:
+                open_prerequisite("produtos", "Abrir fabricantes", product_tabs="Fabricantes")
+    if custom_tab.open:
+        with custom_tab:
+            module = st.selectbox("Formulário", form_config.MODULES, format_func=form_config.MODULES.get)
+            forms_ui.open_editor(module, anvisa_ui.PRODUCT_LABELS if module == "products" else {}, "config_form")
 
 
 def requirements(can_edit):
@@ -276,7 +292,7 @@ def requirements(can_edit):
                          "situation": "Vencimento"}, "Nenhum vencimento pendente nos próximos 30 dias.")
     if calendar.open:
         with calendar:
-            calendar_ui.page()
+            calendar_ui.page(can_edit)
 
 
 def certificates(can_edit):

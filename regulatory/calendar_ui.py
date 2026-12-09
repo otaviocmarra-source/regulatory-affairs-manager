@@ -10,7 +10,7 @@ from regulatory import db, ui
 
 MONTHS = ("Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
           "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro")
-COLORS = {"Exigência": "#962f3a", "CBPF": "#855013", "Registro": "#135791", "Atividade": "#17685f"}
+COLORS = {"Exigência": "#962f3a", "CBPF": "#855013", "Registro": "#135791", "Atividade": "#17685f", "Evento": "#684079"}
 COLUMNS = {"display": "Data", "kind": "Tipo", "title": "Compromisso", "product": "Produto ou fabricante",
            "manufacturer": "Fabricante", "owner": "Responsável"}
 
@@ -47,7 +47,7 @@ def month_markup(year, month, events):
             f'<tbody>{"".join(weeks)}</tbody></table></section>')
 
 
-def page():
+def page(can_edit=False):
     st.subheader("Calendário regulatório")
     st.caption("Consulte os prazos registrados em exigências, fichas ANVISA, CBPF e atividades.")
     today = selected_day()
@@ -82,3 +82,26 @@ def page():
     for row in rows:
         row["display"] = ui.friendly_date(row["due"])
     ui.table(rows, COLUMNS, "Nenhum compromisso para o período e os filtros selecionados.")
+    if can_edit:
+        edit_events(anchor)
+
+
+def edit_events(anchor):
+    from regulatory.records_ui import field, record_form
+
+    admin = ui.SCOPE.get() is None
+    products = ui.product_list()
+    if not products and not admin:
+        return
+    records = ui.scoped("SELECT e.* FROM calendar_events e", "e.product_id", suffix="ORDER BY e.due, e.id")
+    if admin:
+        records += db.rows("SELECT * FROM calendar_events WHERE product_id IS NULL ORDER BY due, id")
+    with st.expander("Cadastrar ou editar evento"):
+        current = ui.edit_picker(records, lambda row: f'{row["due"]} · {row["title"]}', "calendar_event_edit")
+        if not current:
+            current = {"due": anchor.isoformat()}
+        record_form("calendar_events", current, (
+            field("title", "Título do evento *"), field("due", "Data do evento *", "date"),
+            field("product_id", "Produto" if admin else "Produto *", "optional_fk" if admin else "fk", (products, lambda row: row["name"])),
+            field("owner", "Responsável"), field("notes", "Observações", "area"),
+        ), "calendar_event", ("title", "due") if admin else ("title", "due", "product_id"))

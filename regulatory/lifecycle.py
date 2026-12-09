@@ -13,8 +13,11 @@ DEPENDENCIES = {
         ("findings", "product_id"), ("labels", "product_id"), ("projects", "product_id"),
         ("analysis_runs", "product_id"), ("communications", "product_id"), ("product_grants", "product_id"),
         ("anvisa_registrations", "product_id"), ("anvisa_registration_events", "product_id"),
+        ("calendar_events", "product_id"), ("product_models", "product_id"), ("site_products", "product_id"),
     ),
-    "manufacturers": (("products", "manufacturer_id"), ("certificates", "manufacturer_id"), ("communications", "manufacturer_id")),
+    "manufacturers": (("products", "manufacturer_id"), ("certificates", "manufacturer_id"), ("communications", "manufacturer_id"),
+                      ("manufacturing_sites", "manufacturer_id"), ("cbpf_requests", "manufacturer_id"),
+                      ("manufacturer_profiles", "manufacturer_id")),
     "versions": (("findings", "version_a"), ("findings", "version_b"), ("labels", "version_id"), ("annexes", "version_id")),
 }
 

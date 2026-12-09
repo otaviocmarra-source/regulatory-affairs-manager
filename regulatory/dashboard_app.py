@@ -4,7 +4,7 @@ from pathlib import Path
 import psycopg
 import streamlit as st
 
-from regulatory import accounts_ui, ai, auth, communications_ui, db, documents_ui
+from regulatory import accounts_ui, ai, assistant_ui, auth, chatgpt_ui, communications_ui, db, documents_ui, forms_ui
 from regulatory import lifecycle_ui, projects_ui, records_ui, review_ui, training_ui, ui
 
 st.set_page_config(page_title="Regulatory Affairs Manager", page_icon="⚕️",
@@ -36,6 +36,7 @@ except psycopg.Error as error:
     st.stop()
 
 user = accounts_ui.sign_in() if auth.enabled() else None
+forms_ui.ACTOR.set(user)
 ui.set_scope(None if user is None or user.can_admin else auth.product_grants(user.id))
 can_edit = user is None or user.can_edit
 can_review = user is None or user.can_review
@@ -69,6 +70,10 @@ elif route == "prazos":
     records_ui.requirements(can_edit)
 elif route == "configuracoes":
     records_ui.settings()
+elif route == "chatgpt":
+    chatgpt_ui.page(user)
+elif route == "assistente":
+    assistant_ui.page(user)
 elif route == "documentos":
     documents_ui.documents(can_edit, name)
 elif route == "dossies":

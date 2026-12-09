@@ -76,3 +76,26 @@ async def logout(request):
         httponly=True, samesite="lax",
     )
     return response
+
+
+async def form_attachment(request):
+    from urllib.parse import quote
+
+    from regulatory import form_config
+
+    actor = await run_in_threadpool(auth.resolve_session, request.cookies.get(auth.session_cookie_name()))
+    params = request.query_params
+    try:
+        ident = int(params.get("record", ""))
+    except ValueError:
+        return Response(status_code=404)
+    if not 0 < ident < 2**31:
+        return Response(status_code=404)
+    attached = await run_in_threadpool(form_config.attachment, params.get("module"), ident, params.get("criterion"), actor)
+    if not attached:
+        return Response(status_code=404)
+    filename, content = attached
+    return Response(content, media_type="application/octet-stream", headers={
+        "Content-Disposition": "attachment; filename*=UTF-8''" + quote(filename, safe=""),
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+    })

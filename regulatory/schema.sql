@@ -390,3 +390,167 @@ CREATE TABLE IF NOT EXISTS training_assets (
     updated_by INTEGER REFERENCES accounts(id),
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS form_versions (
+    module TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    structure TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    changed_at TEXT NOT NULL,
+    restored_from INTEGER,
+    PRIMARY KEY (module, revision)
+);
+CREATE TABLE IF NOT EXISTS form_values (
+    module TEXT NOT NULL,
+    record_id INTEGER NOT NULL,
+    revision INTEGER NOT NULL,
+    values_json TEXT NOT NULL,
+    origins TEXT NOT NULL,
+    PRIMARY KEY (module, record_id)
+);
+CREATE TABLE IF NOT EXISTS form_attachments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    module TEXT NOT NULL,
+    record_id INTEGER NOT NULL,
+    criterion TEXT NOT NULL,
+    filename TEXT NOT NULL,
+    content BLOB NOT NULL,
+    saved_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS calendar_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER REFERENCES products(id),
+    title TEXT NOT NULL,
+    due TEXT NOT NULL,
+    owner TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS chatgpt_clients (
+    client_id TEXT PRIMARY KEY,
+    redirect_uri TEXT NOT NULL,
+    created_at BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS chatgpt_grants (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    account_version INTEGER NOT NULL,
+    client_id TEXT NOT NULL,
+    scopes TEXT NOT NULL,
+    created_at BIGINT NOT NULL,
+    expires_at BIGINT NOT NULL,
+    revoked_at BIGINT
+);
+CREATE TABLE IF NOT EXISTS chatgpt_codes (
+    code_hash TEXT PRIMARY KEY,
+    grant_id INTEGER NOT NULL REFERENCES chatgpt_grants(id),
+    redirect_uri TEXT NOT NULL,
+    challenge TEXT NOT NULL,
+    resource TEXT NOT NULL,
+    expires_at BIGINT NOT NULL,
+    used_at BIGINT
+);
+CREATE TABLE IF NOT EXISTS chatgpt_tokens (
+    token_hash TEXT PRIMARY KEY,
+    grant_id INTEGER NOT NULL REFERENCES chatgpt_grants(id),
+    resource TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('access', 'refresh')),
+    expires_at BIGINT NOT NULL,
+    used_at BIGINT
+);
+CREATE TABLE IF NOT EXISTS chatgpt_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    grant_id INTEGER REFERENCES chatgpt_grants(id),
+    action TEXT NOT NULL,
+    recorded_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_chatgpt_grants_account ON chatgpt_grants(account_id, expires_at);
+
+CREATE TABLE IF NOT EXISTS product_models (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    name TEXT NOT NULL,
+    code TEXT NOT NULL DEFAULT '',
+    presentation TEXT NOT NULL DEFAULT '',
+    gtin TEXT NOT NULL DEFAULT '',
+    udi TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS manufacturing_sites (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    manufacturer_id INTEGER NOT NULL REFERENCES manufacturers(id),
+    name TEXT NOT NULL,
+    legal_name TEXT NOT NULL DEFAULT '',
+    address TEXT NOT NULL DEFAULT '',
+    country TEXT NOT NULL DEFAULT '',
+    city TEXT NOT NULL DEFAULT '',
+    identifier TEXT NOT NULL DEFAULT '',
+    activities TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS site_products (
+    site_id INTEGER NOT NULL REFERENCES manufacturing_sites(id),
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    PRIMARY KEY (site_id, product_id)
+);
+CREATE TABLE IF NOT EXISTS cbpf_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    manufacturer_id INTEGER NOT NULL REFERENCES manufacturers(id),
+    site_id INTEGER REFERENCES manufacturing_sites(id),
+    process_number TEXT NOT NULL DEFAULT '',
+    expediente TEXT NOT NULL DEFAULT '',
+    subject TEXT NOT NULL,
+    request_type TEXT NOT NULL DEFAULT '',
+    protocol_date TEXT NOT NULL DEFAULT '',
+    request_status TEXT NOT NULL DEFAULT '',
+    queue_position TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT '',
+    official_url TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS manufacturer_profiles (
+    manufacturer_id INTEGER PRIMARY KEY REFERENCES manufacturers(id),
+    city TEXT NOT NULL DEFAULT '',
+    province TEXT NOT NULL DEFAULT '',
+    postal_code TEXT NOT NULL DEFAULT '',
+    website TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS assistant_conversations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    title TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS assistant_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id INTEGER NOT NULL REFERENCES assistant_conversations(id),
+    role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+    content TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS assistant_proposals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id INTEGER NOT NULL REFERENCES assistant_conversations(id),
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    operation TEXT NOT NULL,
+    data_json TEXT NOT NULL,
+    baseline_json TEXT NOT NULL,
+    state TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    outcome TEXT NOT NULL DEFAULT '',
+    record_url TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    decided_at TEXT
+);
+CREATE TABLE IF NOT EXISTS assistant_audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    conversation_id INTEGER NOT NULL REFERENCES assistant_conversations(id),
+    proposal_id INTEGER REFERENCES assistant_proposals(id),
+    operation TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    recorded_at TEXT NOT NULL
+);

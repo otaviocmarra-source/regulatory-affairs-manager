@@ -44,9 +44,12 @@ ALIASES = {normalized(label): key for key, labels in LABELS.items() for label in
 EMPTY_VALUES = {"", "nao informado", "nao informada", "nao se aplica", "sem informacao", "nao disponivel"}
 
 
-def parse(text):
+def parse(text, extra_labels=None):
     fields, ambiguous = {}, set()
     pending = None
+    aliases = {label: [key] for label, key in ALIASES.items()}
+    for key, label in (extra_labels or {}).items():
+        aliases.setdefault(normalized(label), []).append(key)
 
     def add(key, value):
         value = value.strip(" \t*|")
@@ -61,15 +64,17 @@ def parse(text):
         if not line or re.fullmatch(r"[-:| \t]+", line):
             continue
         pieces = re.split(r"\s*(?:\||\t|:)\s*", line, maxsplit=1)
-        key = ALIASES.get(normalized(pieces[0]))
-        if key:
+        keys = aliases.get(normalized(pieces[0]))
+        if keys:
             pending = None
             if len(pieces) == 2 and pieces[1].strip("* \t"):
-                add(key, pieces[1])
+                for key in keys:
+                    add(key, pieces[1])
             else:
-                pending = key
+                pending = keys
         elif pending:
-            add(pending, line)
+            for key in pending:
+                add(key, line)
             pending = None
     return {key: value for key, value in fields.items() if key not in ambiguous}, sorted(ambiguous)
 
@@ -181,7 +186,8 @@ def insert_holder(con, record):
 
 
 def save_registration(values, actor, *, product_id=None, revision=0, product=None, manufacturer=None,
-                      holder=None, new_technical_name=None, source="Manual", scope=None):
+                      holder=None, new_technical_name=None, source="Manual", scope=None,
+                      product_expected=None, custom=None, manufacturer_custom=None):
     details = validate_details(values)
     with db.connect() as con:
         db.lock_write(con, "anvisa_catalog")
@@ -226,7 +232,11 @@ def save_registration(values, actor, *, product_id=None, revision=0, product=Non
             if scope is not None or not product:
                 raise ValueError("A criação de produtos requer acesso administrativo.")
             if manufacturer:
-                product = {**product, "manufacturer_id": db.save_into(con, "manufacturers", manufacturer)}
+                maker_id = db.save_into(con, "manufacturers", manufacturer)
+                if manufacturer_custom is not None:
+                    from regulatory import form_config
+                    form_config.save_values(con, "manufacturers", maker_id, manufacturer_custom)
+                product = {**product, "manufacturer_id": maker_id}
             if not con.execute(
                 """SELECT 1 FROM manufacturers m WHERE m.id = ? AND NOT EXISTS (
                    SELECT 1 FROM removed_records r WHERE r.entity = 'manufacturers' AND r.record_id = m.id)""",
@@ -252,6 +262,12 @@ def save_registration(values, actor, *, product_id=None, revision=0, product=Non
                    SELECT 1 FROM removed_records r WHERE r.entity = 'products' AND r.record_id = p.id)""", (product_id,)
             ).fetchone():
                 raise ValueError("O produto não está mais disponível.")
+            if product:
+                current = con.execute("SELECT manufacturer_id FROM products WHERE id = ?", (product_id,)).fetchone()
+                if scope is not None and product["manufacturer_id"] != current["manufacturer_id"]:
+                    raise ValueError("A troca de fabricante requer acesso administrativo.")
+                if product_expected and product != product_expected:
+                    db.save_into(con, "products", product, product_id, expected=product_expected)
         before = con.execute("SELECT * FROM anvisa_registrations WHERE product_id = ?", (product_id,)).fetchone()
         if (before["revision"] if before else 0) != revision:
             raise ValueError("Outra pessoa alterou a ficha. Reabra o registro e revise os valores atuais.")
@@ -281,6 +297,9 @@ def save_registration(values, actor, *, product_id=None, revision=0, product=Non
             con.execute("DELETE FROM demo_records WHERE entity = 'products' AND record_id = ?", (product_id,))
             con.execute("""DELETE FROM demo_records WHERE entity = 'manufacturers'
                            AND record_id = (SELECT manufacturer_id FROM products WHERE id = ?)""", (product_id,))
+        if custom is not None:
+            from regulatory import form_config
+            form_config.save_values(con, "products", product_id, custom)
         return product_id
 
 

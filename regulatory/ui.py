@@ -2,7 +2,7 @@ from contextvars import ContextVar
 from datetime import date, timedelta
 from html import escape
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 import pandas as pd
 import streamlit as st
@@ -37,7 +37,7 @@ GROUPS = (
 NAV = {route: (label, icon_name) for _, entries in GROUPS for route, label, icon_name in entries}
 NAV.update(conta=("Minha conta", "person"), acessos=("Gerenciar acessos", "admin_panel_settings"),
            ia=("Configurar IA", "smart_toy"), dados=("Administração de dados", "database"),
-           configuracoes=("Configurações do Sistema", "admin_panel_settings"))
+           configuracoes=("Configurações do Sistema", "admin_panel_settings"), chatgpt=("Conectar ChatGPT / IA", "smart_toy"), assistente=("Assistente Regulatório IA", "smart_toy"))
 SCOPE = ContextVar("ram_product_scope", default=None)
 
 
@@ -96,8 +96,14 @@ def navigation():
     tag = "Ambiente demonstrativo" if demo else ("Ambiente de produção" if auth.production_mode() else "Ambiente local")
     render_html(
         f'<div class="ram-top"><span>{icon("grid_view")} Área regulatória <span class="ram-sep">/</span>'
-        f'<b>{h(NAV[current][0])}</b></span><span class="ram-env"><span class="ram-dot"></span>{h(tag)}</span></div>'
+        f'<b>{h(NAV[current][0])}</b></span><div class="ram-top-actions">'
+        f'<span class="ram-env"><span class="ram-dot"></span>{h(tag)}</span>'
+        f'<a class="ram-connect" href="?pagina=chatgpt">{icon("smart_toy")}Conectar ChatGPT / IA</a></div></div>'
     )
+    if current != "assistente":
+        context = urlencode({"pagina": "assistente", "origem": current})
+        render_html(f'<a class="ram-assistant-float" href="?{h(context)}" aria-label="Abrir Assistente Regulatório IA">'
+                    f'{icon("smart_toy")}<span>Assistente IA</span></a>')
     return current
 
 
@@ -176,27 +182,30 @@ def draft_text(label, key, value="", *, multiline=True, **kwargs):
     return editor(label, value=st.session_state.get(saved, value), key=widget, on_change=store_draft, **kwargs)
 
 
-def edit_picker(records, formatter, key, create="Novo cadastro"):
+def edit_picker(records, formatter, key, create="Novo cadastro", *, query_key=None):
     mapping = {record["id"]: record for record in records}
-    ident = st.selectbox("Selecionar cadastro para edição", [None, *mapping], key=key,
+    options = [None, *mapping]
+    selected = st.query_params.get(query_key) if query_key else None
+    index = next((position for position, item in enumerate(options) if str(item) == selected), 0)
+    ident = st.selectbox("Selecionar cadastro para edição", options, index=index, key=key,
                          format_func=lambda value: create if value is None else formatter(mapping[value]))
     return mapping.get(ident, {})
 
 
-def text_input(label, current, field, *, area=False, max_chars=200):
+def text_input(label, current, field, *, area=False, max_chars=200, widget_key=None):
     control = st.text_area if area else st.text_input
-    return control(label, value=str(current.get(field, "")), max_chars=max_chars).strip()
+    return control(label, value=str(current.get(field, "")), max_chars=max_chars, key=widget_key).strip()
 
 
-def select_value(label, options, current, field):
+def select_value(label, options, current, field, *, widget_key=None):
     value = current.get(field)
-    return st.selectbox(label, options, index=options.index(value) if value in options else 0)
+    return st.selectbox(label, options, index=options.index(value) if value in options else 0, key=widget_key)
 
 
-def date_input(label, current, field):
+def date_input(label, current, field, *, widget_key=None):
     value = current.get(field)
     selected = st.date_input(label, value=date.fromisoformat(value) if value else None,
-                             min_value=date(1900, 1, 1), max_value=date(2150, 12, 31), format="DD/MM/YYYY")
+                             min_value=date(1900, 1, 1), max_value=date(2150, 12, 31), format="DD/MM/YYYY", key=widget_key)
     return selected.isoformat() if selected else ""
 
 
@@ -234,12 +243,12 @@ def valid_url(url):
 
 
 def save_record(table_name, current, record, fields, message="Registro salvo.", prepare=None, *,
-                expected=None, on_saved=None):
+                expected=None, on_saved=None, custom=None):
     try:
         required(record, fields)
         if prepare:
             prepare(record)
-        db.save(table_name, record, current.get("id"), expected=expected)
+        db.save(table_name, record, current.get("id"), expected=expected, custom=custom)
     except ValueError as exc:
         st.error(str(exc))
     except db.INTEGRITY_ERRORS:
@@ -297,7 +306,13 @@ def scheduled_deadlines():
            JOIN products p ON p.id = pr.product_id JOIN manufacturers m ON m.id = p.manufacturer_id""", "pr.product_id",
         condition="a.due != '' AND a.status IN ('Pendente', 'Em andamento', 'Aguardando terceiros')",
     )
-    return sorted(requirements + certificates + registrations + registry_dates + activities,
+    event_query = """SELECT e.title, e.due, p.name AS product, 'Evento' AS kind, m.name AS manufacturer, e.owner
+                     FROM calendar_events e JOIN products p ON p.id = e.product_id JOIN manufacturers m ON m.id = p.manufacturer_id"""
+    events = scoped(event_query, "p.id")
+    if SCOPE.get() is None:
+        events += db.rows("""SELECT title, due, 'Geral' AS product, 'Evento' AS kind, '' AS manufacturer, owner
+                             FROM calendar_events WHERE product_id IS NULL""")
+    return sorted(requirements + certificates + registrations + registry_dates + activities + events,
                   key=lambda row: (row["due"], row["kind"], row["title"]))
 
 

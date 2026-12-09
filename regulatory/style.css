@@ -190,3 +190,9 @@
 .ram-month table th,.ram-month table td {border:0;text-align:center;padding:0;height:24px;color:#29475e}
 .ram-month td a {display:inline-block;min-width:1.4rem;line-height:1.35rem;border-radius:4px;color:white;text-decoration:none}
 .ram-month td a:focus-visible {outline:2px solid #19354b;outline-offset:2px}
+
+.ram-top-actions {display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap}
+.ram-connect {display:inline-flex;align-items:center;gap:7px;padding:7px 12px;border-radius:8px;background:#0b625d;color:#fff!important;text-decoration:none!important;font-size:.8rem;font-weight:700;white-space:nowrap}
+.ram-connect:hover,.ram-connect:focus-visible {background:#084c48}
+.ram-assistant-float{position:fixed;right:clamp(12px,2vw,28px);bottom:20px;z-index:820;display:flex;align-items:center;gap:8px;background:#14384b;color:#fff!important;font-size:.83rem;font-weight:700;padding:11px 14px;border-radius:30px;text-decoration:none!important;box-shadow:0 2px 9px #14384b4d}
+.ram-assistant-float:hover,.ram-assistant-float:focus-visible{background:#0b625d}
