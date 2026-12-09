@@ -6,7 +6,7 @@ import streamlit as st
 from regulatory import accounts_ui, ai, auth, communications_ui, db, documents_ui
 from regulatory import lifecycle_ui, projects_ui, records_ui, review_ui, ui
 
-st.set_page_config(page_title="Regulatory Affairs Manager", page_icon=":material/health_and_safety:",
+st.set_page_config(page_title="Regulatory Affairs Manager", page_icon="⚕️",
                    layout="wide", initial_sidebar_state="expanded")
 ui.render_html(f"<style>{ui.STYLE}</style>")
 
