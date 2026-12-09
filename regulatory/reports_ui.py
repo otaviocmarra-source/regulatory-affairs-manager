@@ -123,10 +123,26 @@ def status_report():
          {"project": "Projeto", "title": "Atividade", "status": "Situação", "due": "Prazo", "owner": "Responsável"}),
     ):
         groups[name] = (published_columns(name, columns), ui.scoped(query, "p.id", condition=condition, params=parameters))
-    for name, (columns, rows) in groups.items():
-        ui.section({"Processos": "status_processes", "Exigências": "status_requirements", "Projetos": "status_projects",
-                    "Atividades": "status_activities"}[name], name)
-        ui.table(rows, columns, "Nenhum registro neste recorte.")
+    keys = {"Processos": "status_processes", "Exigências": "status_requirements",
+            "Projetos": "status_projects", "Atividades": "status_activities"}
+    visual = ui.PAGE_NAMES.get().get("status_report", {}).get("visual", {})
+    if "nodes" in visual:
+        from regulatory import visual_view
+
+        def panel(node, columns, rows):
+            title = ui.h(node["title"])
+            style = visual_view.presentation(node["style"])
+            ui.render_html(f'<h3 class="ram-visual-box" style="{style}">{title}</h3>')
+            ui.table(rows, columns, "Nenhum registro neste recorte.")
+
+        visual_view.live_widgets(visual["nodes"], {
+            "native_" + keys[name]: lambda node, cols=columns, entries=rows: panel(node, cols, entries)
+            for name, (columns, rows) in groups.items()
+        })
+    else:
+        for name, (columns, rows) in groups.items():
+            ui.section(keys[name], name)
+            ui.table(rows, columns, "Nenhum registro neste recorte.")
     st.link_button("Abrir calendário regulatório", "?pagina=prazos&deadline_tabs=Calend%C3%A1rio")
     ext, mime, generator = FORMATS[st.radio("Exportar Status Report", list(FORMATS), horizontal=True)]
     if st.button("Gerar Status Report", type="primary"):

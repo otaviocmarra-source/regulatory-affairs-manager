@@ -255,3 +255,11 @@
 [class*="st-key-ram_form_style_grafite_"] :is(h3,[data-testid="stWidgetLabel"] p) {color:#343b45}
 [class*="st-key-ram_form_style_"][class*="_center_"] h3 {text-align:center}
 [class*="st-key-ram_form_style_"][class*="_center_"] [data-testid="stWidgetLabel"] {justify-content:center}
+
+.ram-visual-row{display:flex;gap:1rem;align-items:stretch;margin:.55rem 0}
+.ram-visual-cell,.ram-visual-box{min-width:0;overflow-wrap:anywhere;box-sizing:border-box;border-radius:.65rem}
+.ram-visual-cell>.ram-panel{height:100%}
+.ram-visual-box p:empty{display:none}
+.ram-visual-text{white-space:pre-wrap}
+.ram-visual-image{display:block;max-width:100%;height:auto;margin-inline:auto}
+@media(max-width:790px){.ram-visual-row{flex-direction:column}.ram-visual-cell{width:100%}}

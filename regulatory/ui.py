@@ -127,8 +127,8 @@ def navigation(actor=None):
     tag = "Ambiente demonstrativo" if demo else ("Ambiente de produção" if auth.production_mode() else "Ambiente local")
     edit_link = ""
     if actor and actor.can_admin:
-        params = st.query_params.to_dict() | {"pagina": current, "editar": "1"}
-        edit_link = (f'<a class="ram-edit-page" href="?{h(urlencode(params))}">{icon("edit")}Modo Supervisor — Editar Sistema</a>'
+        params = {"pagina": current}
+        edit_link = (f'<a class="ram-edit-page" href="/modo-supervisor?{h(urlencode(params))}">{icon("edit")}Modo Supervisor — Editar Sistema</a>'
                      f'<a class="ram-connect" href="{h(page_link("supervisor"))}">{icon("admin_panel_settings")}Painel de Supervisor</a>')
     render_html(
         f'<div class="ram-top"><span>{icon("grid_view")} Área regulatória <span class="ram-sep">/</span>'
@@ -479,7 +479,7 @@ def dashboard(can_edit=True):
         "janeiro", "fevereiro", "março", "abril", "maio", "junho",
         "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
     )[db.today().month - 1]
-    render_html(
+    hero = (
         f'<section class="ram-hero"><div><div class="ram-hero-label">{icon("calendar_month")} '
         f'{db.today().day} de {month} de {db.today().year}</div>'
         f'<h2>{h(agenda_title)}</h2><p>Vencimentos pendentes e compromissos dos próximos 30 dias.</p></div>'
@@ -491,7 +491,7 @@ def dashboard(can_edit=True):
         metric("Prazos a acompanhar", dates_count, "Exigências, registros, CBPF e atividades", "event_upcoming", "amber"),
         metric("Divergências abertas", pending, "A revisar ou em tratamento", "policy", "red"),
     )
-    render_html('<section class="ram-metrics">' + "".join(cards) + "</section>")
+    indicators = '<section class="ram-metrics">' + "".join(cards) + "</section>"
     chart_items = (
         ("Em preparação", "#9cb2c5"), ("Protocolado", "#6d97c4"), ("Em análise", "#459caa"),
         ("Em exigência", "#e2a64f"), ("Deferido", "#29a38d"),
@@ -516,35 +516,49 @@ def dashboard(can_edit=True):
             f'<time class="ram-date">{friendly_date(entry["due"])}</time><span class="ram-tag {tone}">{state}</span></div>'
         )
     agenda_markup = "".join(agenda_rows) or '<p class="ram-empty">Nenhum vencimento pendente nos próximos 30 dias.</p>'
-    render_html(
-        '<section class="ram-overview"><div class="ram-panel"><div class="ram-panel-head">'
-        '<div><h3>Processos por status</h3><p class="ram-panel-sub">Distribuição dos processos cadastrados</p></div>'
-        f'{link("processos", "Ver processos")}</div><div class="ram-chart">{bars}</div></div>'
-        '<div class="ram-panel"><div class="ram-panel-head"><div><h3>Agenda regulatória</h3>'
-        '<p class="ram-panel-sub">Vencidos e próximos 30 dias</p></div>'
-        f'{link("prazos", "Ver agenda")}</div>{agenda_markup}</div></section>'
-    )
-    if not products:
-        detail = ("Cadastre um fabricante e um produto para começar." if can_edit
-                  else "Os produtos liberados para o seu perfil aparecerão aqui.")
-        render_html(
-            '<section class="ram-panel"><h3>Portfólio regulatório</h3>'
-            f'<p class="ram-empty">{h(detail)}</p></section>'
-        )
-    else:
+    def process_chart(title):
+        return ('<div class="ram-panel"><div class="ram-panel-head">'
+                f'<div><h3>{h(title)}</h3><p class="ram-panel-sub">Distribuição dos processos cadastrados</p></div>'
+                f'{link("processos", "Ver processos")}</div><div class="ram-chart">{bars}</div></div>')
+
+    def deadline_list(title):
+        return ('<div class="ram-panel"><div class="ram-panel-head">'
+                f'<div><h3>{h(title)}</h3><p class="ram-panel-sub">Vencidos e próximos 30 dias</p></div>'
+                f'{link("prazos", "Ver agenda")}</div>{agenda_markup}</div>')
+
+    def portfolio_panel(title):
+        if not products:
+            detail = ("Cadastre um fabricante e um produto para começar." if can_edit
+                      else "Os produtos liberados para o seu perfil aparecerão aqui.")
+            return f'<section class="ram-panel"><h3>{h(title)}</h3><p class="ram-empty">{h(detail)}</p></section>'
         portfolio = "".join(
             f'<tr><td>{h(row["name"])}</td><td>{h(row["code"])}</td><td>Classe {h(row["risk_class"])}</td>'
             f'<td><span class="ram-tag {"green" if row["status"] == "Registrado" else ""}">{h(row["status"])}</span></td>'
             f'<td>{h(row["owner"] or "—")}</td></tr>'
             for row in products[:4]
         )
-        render_html(
-            '<section class="ram-panel"><div class="ram-panel-head"><div><h3>Portfólio regulatório</h3>'
-            '<p class="ram-panel-sub">Dispositivos e responsáveis</p></div>'
-            f'{link("produtos", "Ver produtos")}</div><table class="ram-table">'
-            '<thead><tr><th>Produto</th><th>Código</th><th>Risco</th><th>Status</th><th>Responsável</th></tr></thead>'
-            f'<tbody>{portfolio}</tbody></table></section>'
-        )
+        return ('<section class="ram-panel"><div class="ram-panel-head">'
+                f'<div><h3>{h(title)}</h3><p class="ram-panel-sub">Dispositivos e responsáveis</p></div>'
+                f'{link("produtos", "Ver produtos")}</div><table class="ram-table">'
+                '<thead><tr><th>Produto</th><th>Código</th><th>Risco</th><th>Status</th><th>Responsável</th></tr></thead>'
+                f'<tbody>{portfolio}</tbody></table></section>')
+
+    visual = PAGE_NAMES.get().get("painel", {}).get("visual", {})
+    if "nodes" in visual:
+        from regulatory.visual_view import dashboard_markup
+        render_html(dashboard_markup(visual["nodes"], {
+            "native_agenda": lambda title: hero if title == "Resumo de vencimentos" else
+                hero.replace(f"<h2>{h(agenda_title)}</h2>", f"<h2>{h(title)}</h2><p>{h(agenda_title)}</p>"),
+            "native_metrics": lambda title: indicators if title == "Indicadores regulatórios" else
+                f"<h3>{h(title)}</h3>{indicators}",
+            "native_process_chart": process_chart, "native_deadline_list": deadline_list, "native_portfolio": portfolio_panel,
+        }))
+    else:
+        render_html(hero)
+        render_html(indicators)
+        render_html('<section class="ram-overview">' + process_chart("Processos por status") +
+                    deadline_list("Agenda regulatória") + '</section>')
+        render_html(portfolio_panel("Portfólio regulatório"))
 
 
 def download(label, data, filename, mime):
