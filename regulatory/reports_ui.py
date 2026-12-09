@@ -71,7 +71,7 @@ def page():
     selections = st.multiselect("Incluir no relatório", REPORTS, default=["Produtos", "Processos", "Exigências"],
                                 key="secoes_relatorio", bind="query-params")
     format = st.selectbox("Formato", list(FORMATS), key="formato_relatorio", bind="query-params")
-    if st.button("Gerar relatório regulatório", type="primary", icon=":material/description:"):
+    if st.button("Gerar relatório regulatório", type="primary"):
         if not selections:
             st.error("Selecione ao menos uma seção.")
         else:
@@ -85,5 +85,4 @@ def page():
         st.subheader("Pacote para Windows")
         st.caption("Inclui o código e o arquivo de duplo clique. Requer Python já instalado no computador.")
         st.download_button("Baixar pacote de instalação", Path(installer).read_bytes(),
-                           "Regulatory-Affairs-Manager-Windows.zip", "application/zip",
-                           icon=":material/download:", on_click="ignore")
+                           "Regulatory-Affairs-Manager-Windows.zip", "application/zip", on_click="ignore")

@@ -62,7 +62,7 @@ def planner(product, processes, mapping, key, user):
         st.caption("Inclua apenas dados fictícios. Na faixa gratuita, o Google pode usar as informações enviadas.")
     if language != "Português" and not use_ai:
         st.caption("O modelo local traduz a abertura, o prazo e o encerramento. Edite as solicitações no idioma desejado.")
-    if st.button("Gerar rascunho", type="primary", icon=":material/draft:", key=f"{key}_generate"):
+    if st.button("Gerar rascunho", type="primary", key=f"{key}_generate"):
         if not content.strip():
             st.error("Informe as solicitações ou selecione apontamentos para incluir.")
         else:

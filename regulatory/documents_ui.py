@@ -44,7 +44,7 @@ def documents(can_edit, account_name):
                 revision = st.text_input("Versão *", value="1.0" if ident is None else "", max_chars=60).strip()
                 upload = st.file_uploader("Arquivo *", type=[ext.strip(".") for ext in MIME], accept_multiple_files=False)
                 synthetic = st.checkbox("Arquivo fictício para testes")
-                submit = st.form_submit_button("Salvar documento", type="primary", icon=":material/upload_file:")
+                submit = st.form_submit_button("Salvar documento", type="primary")
             if submit:
                 if not (title and revision and upload):
                     st.error("Informe o título, a versão e o arquivo.")
@@ -74,7 +74,10 @@ def documents(can_edit, account_name):
     if not visible:
         return
     metadata = ui.record_picker("Abrir versão", visible, ui.version_label, f'doc_read_{product["id"]}_{filter_type}')
-    data = db.version_detail(metadata["id"])
+    data = db.version_detail(metadata["id"]) if metadata else None
+    if not data:
+        st.info("Essa versão não está mais disponível. Selecione outra versão.")
+        return
     if can_edit:
         lifecycle_ui.removal("versions", available, "Excluir ou retirar versão de uso",
                              actor=account_name, formatter=ui.version_label)
@@ -130,7 +133,7 @@ def dossiers(can_edit, can_review, account_name):
         return
     product_id = product["id"]
     chapters = db.rows("SELECT * FROM chapters WHERE product_id = ? ORDER BY position", (product_id,))
-    st.link_button("Consultar RDC 751/2022 · Anexo II", RDC_751, icon=":material/open_in_new:")
+    st.link_button("Consultar RDC 751/2022 · Anexo II", RDC_751)
     if not chapters:
         st.info(f"O modelo inclui {len(CHAPTERS)} capítulos para dispositivos de classes III e IV. Revise a aplicabilidade de cada item.")
         if can_edit and st.button("Criar dossiê com o modelo RDC 751/2022", type="primary", key=f"initialize_{product_id}"):
@@ -178,7 +181,7 @@ def dossiers(can_edit, can_review, account_name):
             remaining = [r for r in available if r["id"] not in annex_ids]
             if remaining:
                 selected = ui.record_picker("Versão para anexar", remaining, ui.version_label, f"annex_add_{chapter_id}")
-                if st.button("Vincular versão", icon=":material/attach_file:", key=f"attach_btn_{chapter_id}"):
+                if st.button("Vincular versão", key=f"attach_btn_{chapter_id}"):
                     db.attach_annex(chapter_id, selected["id"])
                     ui.flash("Anexo vinculado ao capítulo.")
             if annexes:
@@ -197,7 +200,7 @@ def dossiers(can_edit, can_review, account_name):
                                      f"chapter_edit_{product_id}", create="Novo capítulo")
             with st.form(f'chapter_form_{product_id}_{current.get("id", "new")}'):
                 position = st.number_input("Ordem *", min_value=1, max_value=999,
-                                           value=current.get("position", max(r["position"] for r in chapters) + 1))
+                                           value=current.get("position", max((r["position"] for r in chapters), default=0) + 1))
                 name = ui.text_input("Nome *", current, "name")
                 notes = ui.text_input("Observações", current, "notes", area=True, max_chars=2500)
                 if st.form_submit_button("Salvar capítulo", type="primary"):
@@ -233,7 +236,7 @@ def comparison(can_run, can_review, account_name):
             defaults = [key for key, row in available.items() if row["latest"]][:10]
             selected = st.multiselect("Versões a comparar", available, default=defaults, max_selections=10,
                                       format_func=lambda key: ui.version_label(available[key]), key=f"compare_{product_id}")
-            if st.button("Executar comparação local", type="primary", icon=":material/compare_arrows:"):
+            if st.button("Executar comparação local", type="primary"):
                 if len(selected) < 2:
                     st.error("Selecione pelo menos duas versões.")
                 else:

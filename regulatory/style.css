@@ -8,6 +8,7 @@
 .stApp {font-family: "Inter", "Segoe UI", sans-serif;}
 [data-testid="stToolbar"] {visibility:hidden;}
 [data-testid="stHeader"] {background:transparent;}
+[data-testid="stExpandSidebarButton"] {visibility:visible;}
 [data-testid="stMainBlockContainer"] {max-width:1500px; padding:2.16rem 2.2rem 3.8rem;}
 [data-testid="stMainBlockContainer"] [data-testid="stVerticalBlock"] {gap:.96rem;}
 [data-testid="stSidebar"] {background:#102636; border-right:1px solid #183445;}
@@ -16,8 +17,23 @@
 [data-testid="stSidebar"] [data-testid="stVerticalBlock"] {gap:.24rem;}
 [data-testid="stSidebar"] .stButton button {
     justify-content:flex-start!important; background:transparent; color:#cfdae2; border:1px solid transparent;
-    border-radius:8px; min-height:2.43rem; padding:.36rem .65rem; box-shadow:none;
+    border-radius:8px; min-height:2.43rem; gap:.55rem; padding:.36rem .65rem; box-shadow:none;
 }
+[data-testid="stSidebar"] .stButton button::before, .ram-icon,
+[data-testid="stExpandSidebarButton"]::before, [data-testid="stSidebarCollapseButton"] button::before {
+    background:currentColor;
+    -webkit-mask:var(--ram-nav-icon) center / contain no-repeat;
+    mask:var(--ram-nav-icon) center / contain no-repeat;
+}
+[data-testid="stSidebar"] .stButton button::before {content:""; display:block; flex:0 0 1rem; height:1rem;}
+[data-testid="stExpandSidebarButton"], [data-testid="stSidebarCollapseButton"] button {
+    display:grid; place-items:center; width:2.25rem; height:2.25rem; border-radius:8px;
+}
+[data-testid="stExpandSidebarButton"] {color:var(--ram-navy); background:white; border:1px solid var(--ram-line);}
+[data-testid="stExpandSidebarButton"]::before, [data-testid="stSidebarCollapseButton"] button::before {
+    content:""; display:block; width:1.18rem; height:1.18rem;
+}
+[data-testid="stExpandSidebarButton"] > span, [data-testid="stSidebarCollapseButton"] button > span {display:none;}
 [data-testid="stSidebar"] .stButton button > div,
 [data-testid="stSidebar"] .stButton button [data-has-shortcut] {justify-content:flex-start; text-align:left;}
 [data-testid="stSidebar"] .stButton button p {font-size:.865rem; font-weight:480;}
@@ -37,9 +53,7 @@
     margin:.64rem .64rem .2rem;}
 .ram-sidebar-footer {color:#a8bac6; font-size:.728rem; padding:.83rem .62rem 0; margin-top:.7rem; border-top:1px solid #284151;}
 .ram-sidebar-footer .ram-dot {width:7px;height:7px;background:#50c5a6;box-shadow:none;}
-.ram-icon {font-family:"Material Symbols Rounded";font-weight:normal;font-style:normal;font-size:20px;
-    line-height:1; display:inline-block; width:1em; height:1em; flex:none; overflow:hidden;
-    vertical-align:middle; -webkit-font-smoothing:antialiased;}
+.ram-icon {font-size:20px; display:inline-block; width:1em; height:1em; flex:none; vertical-align:middle;}
 .ram-top {display:flex; gap:.6rem; align-items:center; justify-content:space-between; flex-wrap:wrap;
     padding:.08rem 0 .8rem; border-bottom:1px solid var(--ram-line); color:#5e7181; font-size:.805rem;}
 .ram-top b {font-weight:650; color:#263e4f;}
@@ -129,7 +143,6 @@
     .ram-panel {overflow-x:auto;}
 }
 
-.ram-icon::before {content:attr(data-glyph);}
 .ram-sign-in {display:grid; gap:.45rem; background:white; border:1px solid var(--ram-line);
     border-radius:12px; padding:1rem 1.25rem; color:var(--ram-ink);}
 .ram-sign-in label {font-size:.875rem; font-weight:600;}

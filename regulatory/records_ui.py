@@ -29,7 +29,7 @@ def record_form(table, current, fields, prefix, required, prepare=None):
                     value = ui.text_input(label, current, key, area=kind == "area",
                                           max_chars=2500 if kind == "area" else 500)
                 values[key] = value
-        if st.form_submit_button("Salvar registro", type="primary", icon=":material/save:"):
+        if st.form_submit_button("Salvar registro", type="primary"):
             ui.save_record(table, current, values, required, prepare=prepare)
 
 

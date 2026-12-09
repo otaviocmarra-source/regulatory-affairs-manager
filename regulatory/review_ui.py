@@ -74,7 +74,7 @@ def new_analysis(user):
         st.warning("O Google pode usar os dados da faixa gratuita para melhorar seus produtos. Selecione somente arquivos fictícios.")
         consent = st.checkbox("Autorizo transmitir esta seleção fictícia ao Google Gemini.")
     analyst = user.name if user else st.text_input("Responsável pela análise", "Analista demonstrativo", max_chars=140).strip()
-    if st.button("Executar revisão", type="primary", icon=":material/fact_check:"):
+    if st.button("Executar revisão", type="primary"):
         try:
             if not analyst:
                 raise ValueError("Informe o responsável.")

@@ -163,7 +163,7 @@ def page(user):
             item = visible[slug]
             st.caption(item["description"])
             key = f"player_{item['slug']}"
-            if st.button("Carregar vídeo", key=key, type="primary", icon=":material/play_circle:"):
+            if st.button("Carregar vídeo", key=key, type="primary"):
                 st.session_state["training_loaded"] = slug
             if st.session_state.get("training_loaded") == slug:
                 try:

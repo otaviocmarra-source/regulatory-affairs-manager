@@ -1,4 +1,5 @@
 import logging
+from pathlib import Path
 
 import psycopg
 import streamlit as st
@@ -8,8 +9,9 @@ from regulatory import lifecycle_ui, projects_ui, records_ui, review_ui, trainin
 
 st.set_page_config(page_title="Regulatory Affairs Manager", page_icon="⚕️",
                    layout="wide", initial_sidebar_state="auto")
+interface_script = Path(__file__).with_name("interface.js").read_text(encoding="utf-8")
 st.html(
-    f'<style>{ui.STYLE}</style><script>document.documentElement.lang = "pt-BR";</script>',
+    f'<style>{ui.STYLE}</style><script>{interface_script}</script>',
     unsafe_allow_javascript=True,
 )
 
@@ -44,8 +46,8 @@ if user:
     accounts_ui.sidebar(user)
 else:
     with st.sidebar:
-        st.button("Administração de dados", icon=":material/database:", width="stretch", on_click=ui.navigate, args=("dados",))
-        st.button("Configurar IA", icon=":material/smart_toy:", width="stretch", on_click=ui.navigate, args=("ia",))
+        st.button("Administração de dados", key="nav_dados", width="stretch", on_click=ui.navigate, args=("dados",))
+        st.button("Configurar IA", key="nav_ia", width="stretch", on_click=ui.navigate, args=("ia",))
 notice = st.session_state.pop("ram_flash", "")
 if notice:
     st.success(notice)

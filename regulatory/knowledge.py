@@ -30,7 +30,8 @@ def verify_law(current):
         raise ValueError("Link oficial acessível. A vigência desta fonte requer validação manual.")
     doc = html.fromstring(content)
     title = doc.xpath("string(//title)")
-    number = current["identifier"].split()[1].split("/")[0] if " " in current["identifier"] else ""
+    parts = current["identifier"].split()
+    number = parts[1].split("/", 1)[0] if len(parts) > 1 else ""
     if not number or not re.search(rf"\b{re.escape(number)}\b", title):
         raise ValueError("A fonte respondeu, mas o título do ato não corresponde ao número cadastrado.")
     for element in doc.xpath("//script|//style"):

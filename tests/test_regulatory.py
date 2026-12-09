@@ -136,7 +136,7 @@ class LocalTests(unittest.TestCase):
                                "headers": headers}, receive)
             return asyncio.run(handler(request))
 
-        form = {"usuario": "adm_demo", "senha": "senha de teste 42", "pagina": "documentos"}
+        form = {"usuario": "adm_demo", "senha": "senha de teste 42", "pagina": "documentos", "manter": "1"}
         with patch.dict(os.environ, {"RAM_REQUIRE_AUTH": "1"}):
             self.assertEqual(post(session_routes.login, origin="https://sitio.test", fields=form).status_code, 403)
             response = post(session_routes.login, fields=form)
@@ -146,6 +146,7 @@ class LocalTests(unittest.TestCase):
             self.assertTrue(cookie["httponly"])
             self.assertTrue(cookie["secure"])
             self.assertEqual(cookie["samesite"], "lax")
+            self.assertEqual(int(cookie["max-age"]), auth.SESSION_LIMIT)
             self.assertEqual(auth.resolve_session(cookie.value).username, "adm_demo")
             self.assertNotEqual(db.rows("SELECT token_hash FROM browser_sessions")[0]["token_hash"], cookie.value)
 
@@ -154,6 +155,16 @@ class LocalTests(unittest.TestCase):
             self.assertIsNotNone(auth.resolve_session(cookie.value))
             self.assertEqual(post(session_routes.logout, cookie=raw_cookie).status_code, 303)
             self.assertIsNone(auth.resolve_session(cookie.value))
+
+    def test_access_admin_loads_for_an_account_without_invitations(self):
+        with tempfile.TemporaryDirectory() as empty, patch.dict(os.environ, {"RAM_DB_PATH": str(Path(empty) / "test.db")}):
+            db.initialize(demo=False)
+            auth.bootstrap("ficticio-teste-" * 3, "adm_demo", "Admin fictícia", "senha de teste 42")
+            result = AppTest.from_string(
+                "from regulatory import accounts_ui, auth; "
+                "accounts_ui.administration(auth.authenticate('adm_demo', 'senha de teste 42'))"
+            ).run()
+            self.assertFalse(result.exception)
 
     def test_invitation_is_scoped_single_use_and_revocable(self):
         auth.bootstrap("ficticio-teste-" * 3, "adm_demo", "Admin fictícia", "senha de teste 42")

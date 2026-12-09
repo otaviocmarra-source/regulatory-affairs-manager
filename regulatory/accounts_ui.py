@@ -1,4 +1,5 @@
 import os
+import time
 
 import streamlit as st
 
@@ -11,7 +12,7 @@ def sign_in():
         return user
     _, center, _ = st.columns([1, 1.5, 1])
     with center:
-        ui.heading("Regulatory Affairs Manager", "Acesso à área regulatória de dispositivos médicos.")
+        ui.heading("Regulatory Affairs Manager", "Acesso à área regulatória de dispositivos médicos.", brand=True)
         notice = st.session_state.pop("ram_auth_notice", "")
         if notice:
             st.success(notice)
@@ -51,7 +52,7 @@ def sign_in():
                 '<form class="ram-sign-in" method="post" action="/api/session/login">'
                 f'<input type="hidden" name="pagina" value="{page}">'
                 '<label for="ram-login-user">Usuário ou e-mail</label>'
-                '<input id="ram-login-user" name="usuario" autocomplete="username" maxlength="100" required>'
+                '<input id="ram-login-user" name="usuario" type="text" autocomplete="username" maxlength="100" required>'
                 '<label for="ram-login-password">Senha</label>'
                 '<input id="ram-login-password" name="senha" type="password" '
                 'autocomplete="current-password" maxlength="128" required>'
@@ -65,11 +66,11 @@ def sidebar(user):
     with st.sidebar:
         ui.render_html(f'<div class="ram-sidebar-footer ram-sidebar-user"><b>{ui.h(user.name)}</b>'
                        f'<br>{ui.h(user.role)}</div>')
-        st.button("Minha conta", icon=":material/person:", width="stretch", on_click=ui.navigate, args=("conta",))
+        st.button("Minha conta", key="nav_conta", width="stretch", on_click=ui.navigate, args=("conta",))
         if user.can_admin:
-            st.button("Administração de dados", icon=":material/database:", width="stretch", on_click=ui.navigate, args=("dados",))
-            st.button("Configurar IA", icon=":material/smart_toy:", width="stretch", on_click=ui.navigate, args=("ia",))
-            st.button("Gerenciar acessos", icon=":material/admin_panel_settings:", width="stretch",
+            st.button("Administração de dados", key="nav_dados", width="stretch", on_click=ui.navigate, args=("dados",))
+            st.button("Configurar IA", key="nav_ia", width="stretch", on_click=ui.navigate, args=("ia",))
+            st.button("Gerenciar acessos", key="nav_acessos", width="stretch",
                       on_click=ui.navigate, args=("acessos",))
         ui.render_html('<form class="ram-sign-out" method="post" action="/api/session/logout">'
                        f'<button type="submit">{ui.icon("logout")} Sair</button></form>')

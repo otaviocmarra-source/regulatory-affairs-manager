@@ -8,6 +8,7 @@ import pandas as pd
 import streamlit as st
 
 from regulatory import db
+from regulatory.icons import icon, navigation_styles
 
 
 GROUPS = (
@@ -58,22 +59,11 @@ def scoped(query, column, *, condition="1 = 1", params=(), suffix=""):
     limit, ids = restriction(column)
     return db.rows(f"{query} WHERE {condition} AND {limit} {suffix}", (*params, *ids))
 
-STYLE = Path(__file__).with_name("style.css").read_text(encoding="utf-8")
+STYLE = Path(__file__).with_name("style.css").read_text(encoding="utf-8") + "\n" + navigation_styles(NAV)
 
 
 def h(value):
     return escape(str(value), quote=True)
-
-
-ICON_GLYPHS = {
-    "account_balance": "&#xe84f;", "arrow_forward": "&#xe5c8;", "calendar_month": "&#xebcc;",
-    "event_upcoming": "&#xf238;", "grid_view": "&#xe9b0;", "health_and_safety": "&#xe1d5;",
-    "inventory_2": "&#xe1a1;", "logout": "&#xe9ba;", "policy": "&#xea17;",
-}
-
-
-def icon(name):
-    return f'<span aria-hidden="true" class="ram-icon" data-glyph="{ICON_GLYPHS[name]}"></span>'
 
 
 def render_html(markup):
@@ -95,8 +85,8 @@ def navigation():
         )
         for section, entries in GROUPS:
             render_html(f'<p class="ram-nav-label">{h(section)}</p>')
-            for route, label, symbol in entries:
-                st.button(label, key=f"nav_{route}", icon=f":material/{symbol}:",
+            for route, label, _ in entries:
+                st.button(label, key=f"nav_{route}",
                           width="stretch", type="primary" if current == route else "tertiary",
                           on_click=navigate, args=(route,))
         storage = "Banco compartilhado" if db.database_url() else "Armazenamento local"
@@ -110,8 +100,9 @@ def navigation():
     return current
 
 
-def heading(title, subtitle):
-    render_html(f'<div><h1 class="ram-title">{h(title)}</h1><p class="ram-subtitle">{h(subtitle)}</p></div>')
+def heading(title, subtitle, *, brand=False):
+    attrs = 'class="ram-title notranslate" translate="no"' if brand else 'class="ram-title"'
+    render_html(f'<div><h1 {attrs}>{h(title)}</h1><p class="ram-subtitle">{h(subtitle)}</p></div>')
 
 
 def table(data, columns, empty="Nenhum registro encontrado."):
@@ -315,11 +306,10 @@ def dashboard(can_edit=True):
         with top:
             heading("Painel regulatório", description)
         with actions, st.container(key="dashboard_action"):
-            label, route, symbol = (
-                ("Adicionar documento", "documentos", "upload_file") if products
-                else ("Abrir cadastros", "produtos", "inventory_2")
+            label, route = (
+                ("Adicionar documento", "documentos") if products else ("Abrir cadastros", "produtos")
             )
-            st.button(label, type="primary", icon=f":material/{symbol}:", on_click=navigate, args=(route,))
+            st.button(label, type="primary", on_click=navigate, args=(route,))
     else:
         heading("Painel regulatório", description)
     counts = {
@@ -419,7 +409,7 @@ def download(label, data, filename, mime):
     from regulatory import auth
 
     if not auth.enabled():
-        st.download_button(label, data, filename, mime, icon=":material/download:", on_click="ignore")
+        st.download_button(label, data, filename, mime, on_click="ignore")
         return
     # Sensitive bytes travel in the authenticated Streamlit session.
     # The iframe makes a browser-local Blob without a retrievable /media URL.
