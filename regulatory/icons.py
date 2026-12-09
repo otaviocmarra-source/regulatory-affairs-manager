@@ -29,6 +29,7 @@ SVG_PATHS = {
     "policy": '<path d="M12 2 4 5v6c0 5 3 8 8 11 5-3 8-6 8-11V5l-8-3Zm0 5v5m0 4h.01"/>',
     "arrow_forward": '<path d="M4 12h15m-6-6 6 6-6 6"/>',
     "menu": '<path d="M4 6h16M4 12h16M4 18h16"/>',
+    "edit": '<path d="m4 16 12-12 4 4-12 12H4zm10-10 4 4M4 20l4-1"/>',
     "close": '<path d="m6 6 12 12M18 6 6 18"/>',
 }
 

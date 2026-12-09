@@ -602,3 +602,28 @@ CREATE TABLE IF NOT EXISTS siwc_plan_grants (
     access_expires_at BIGINT NOT NULL,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS page_versions (
+    route TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    content TEXT NOT NULL,
+    actor_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+    actor_name TEXT NOT NULL,
+    changed_at TEXT NOT NULL,
+    restored_from INTEGER,
+    PRIMARY KEY (route, revision)
+);
+CREATE TABLE IF NOT EXISTS editor_drafts (
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    subject TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (account_id, subject)
+);
+CREATE TABLE IF NOT EXISTS record_drafts (
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    subject TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (account_id, subject)
+);

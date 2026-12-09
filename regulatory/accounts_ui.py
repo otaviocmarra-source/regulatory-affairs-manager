@@ -71,13 +71,13 @@ def sidebar(user):
     with st.sidebar:
         ui.render_html(f'<div class="ram-sidebar-footer ram-sidebar-user"><b>{ui.h(user.name)}</b>'
                        f'<br>{ui.h(user.role)}</div>')
-        st.button("Minha conta", key="nav_conta", width="stretch", on_click=ui.navigate, args=("conta",))
+        st.button(ui.page_name("conta"), key="nav_conta", width="stretch", on_click=ui.navigate, args=("conta",))
         if user.can_admin:
-            st.button("Configurações do Sistema", key="nav_configuracoes", width="stretch",
+            st.button(ui.page_name("configuracoes"), key="nav_configuracoes", width="stretch",
                       on_click=ui.navigate, args=("configuracoes",))
-            st.button("Administração de dados", key="nav_dados", width="stretch", on_click=ui.navigate, args=("dados",))
-            st.button("Configurar IA", key="nav_ia", width="stretch", on_click=ui.navigate, args=("ia",))
-            st.button("Gerenciar acessos", key="nav_acessos", width="stretch",
+            st.button(ui.page_name("dados"), key="nav_dados", width="stretch", on_click=ui.navigate, args=("dados",))
+            st.button(ui.page_name("ia"), key="nav_ia", width="stretch", on_click=ui.navigate, args=("ia",))
+            st.button(ui.page_name("acessos"), key="nav_acessos", width="stretch",
                       on_click=ui.navigate, args=("acessos",))
         ui.render_html('<form class="ram-sign-out" method="post" action="/api/session/logout">'
                        f'<button type="submit">{ui.icon("logout")} Sair</button></form>')

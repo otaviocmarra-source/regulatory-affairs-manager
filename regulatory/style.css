@@ -219,3 +219,19 @@
     background: white;
     cursor: pointer;
 }
+
+.ram-edit-page {display:inline-flex;align-items:center;gap:.35rem;border-radius:7px;background:#16364f;
+  color:#fff!important;padding:.53rem .85rem;font-weight:650;text-decoration:none!important;white-space:nowrap}
+.ram-edit-page:hover,.ram-edit-page:focus-visible {background:#215575;outline-offset:2px}
+.ram-presentation {min-width:0;overflow-wrap:anywhere}
+.ram-density-compacta {padding-block:0 .25rem}
+.ram-density-ampla {padding-block:.9rem 1.25rem}
+.ram-color-petroleo .ram-title {color:#11545a}
+.ram-color-grafite .ram-title {color:#343b45}
+.ram-align-center {text-align:center}
+.ram-width-narrow {max-width:42rem}
+.ram-width-narrow.ram-align-center {margin-inline:auto}
+@media (max-width:600px) {
+  .ram-top-actions {gap:.4rem;justify-content:flex-start}
+  .ram-edit-page {padding:.45rem .6rem}
+}

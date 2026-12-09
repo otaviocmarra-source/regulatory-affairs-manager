@@ -7,7 +7,7 @@ from urllib.parse import urlencode, urlsplit
 import pandas as pd
 import streamlit as st
 
-from regulatory import auth, db, siwc
+from regulatory import auth, db, page_config, siwc
 from regulatory.icons import icon, navigation_styles
 
 
@@ -30,6 +30,7 @@ GROUPS = (
         ("comunicacao", "Comunicação com Fabricantes", "mail"),
         ("cbpf", "Certificados CBPF", "verified"),
         ("legislacao", "Base de legislação", "menu_book"),
+        ("status_report", "Status Report", "assignment"),
         ("relatorios", "Relatórios", "download"),
         ("ajuda", "Central de Ajuda e Treinamento", "school"),
     )),
@@ -38,7 +39,10 @@ NAV = {route: (label, icon_name) for _, entries in GROUPS for route, label, icon
 NAV.update(conta=("Minha conta", "person"), acessos=("Gerenciar acessos", "admin_panel_settings"),
            ia=("Configurar IA", "smart_toy"), dados=("Administração de dados", "database"),
            configuracoes=("Configurações do Sistema", "admin_panel_settings"), chatgpt=("Conectar ChatGPT / IA", "smart_toy"), assistente=("Assistente Regulatório IA", "smart_toy"))
+NAV["supervisor"] = ("Painel de Supervisor", "admin_panel_settings")
 SCOPE = ContextVar("ram_product_scope", default=None)
+PAGE_NAMES = ContextVar("ram_page_names", default={})
+HEADING_OVERRIDE = ContextVar("ram_heading_override", default=None)
 
 
 def set_scope(product_ids):
@@ -83,10 +87,15 @@ def chatgpt_sign_in_link():
             f'data-oai-siwc-button-client="{h(settings.client_id)}">Continuar com ChatGPT</a>')
 
 
-def navigation():
+def page_name(route):
+    return PAGE_NAMES.get().get(route, {}).get("menu") or NAV[route][0]
+
+
+def navigation(actor=None):
     current = st.query_params.get("pagina", "painel")
     if current not in NAV:
         current = "painel"
+    PAGE_NAMES.set(page_config.published())
     with st.sidebar:
         render_html(
             f'<div class="ram-brand"><div class="ram-brand-mark">{icon("health_and_safety")}</div>'
@@ -94,19 +103,24 @@ def navigation():
         )
         for section, entries in GROUPS:
             render_html(f'<p class="ram-nav-label">{h(section)}</p>')
-            for route, label, _ in entries:
-                st.button(label, key=f"nav_{route}",
+            for route, _, _ in entries:
+                st.button(page_name(route), key=f"nav_{route}",
                           width="stretch", type="primary" if current == route else "tertiary",
                           on_click=navigate, args=(route,))
         storage = "Banco compartilhado" if db.database_url() else "Armazenamento local"
         render_html(f'<div class="ram-sidebar-footer"><span class="ram-dot"></span> &nbsp; {storage} · v1.0</div>')
     demo = db.rows("SELECT value FROM settings WHERE key = 'initialized'")[0]["value"].startswith("demo")
     tag = "Ambiente demonstrativo" if demo else ("Ambiente de produção" if auth.production_mode() else "Ambiente local")
+    edit_link = ""
+    if actor and actor.can_admin:
+        params = st.query_params.to_dict() | {"pagina": current, "editar": "1"}
+        edit_link = (f'<a class="ram-edit-page" href="?{h(urlencode(params))}">{icon("edit")}Editar página</a>'
+                     f'<a class="ram-connect" href="?pagina=supervisor">{icon("admin_panel_settings")}Painel de Supervisor</a>')
     render_html(
         f'<div class="ram-top"><span>{icon("grid_view")} Área regulatória <span class="ram-sep">/</span>'
-        f'<b>{h(NAV[current][0])}</b></span><div class="ram-top-actions">'
+        f'<b>{h(page_name(current))}</b></span><div class="ram-top-actions">'
         f'<span class="ram-env"><span class="ram-dot"></span>{h(tag)}</span>{chatgpt_sign_in_link()}'
-        f'<a class="ram-connect" href="?pagina=chatgpt">{icon("smart_toy")}Conectar ChatGPT / IA</a></div></div>'
+        f'<a class="ram-connect" href="?pagina=chatgpt">{icon("smart_toy")}Conectar ChatGPT</a>{edit_link}</div></div>'
     )
     if current != "assistente":
         context = urlencode({"pagina": "assistente", "origem": current})
@@ -115,9 +129,20 @@ def navigation():
     return current
 
 
-def heading(title, subtitle, *, brand=False):
+def preview_heading(title, subtitle, values, *, brand=False):
+    settings = page_config.validate(values)
+    style = f'ram-presentation ram-color-{settings["color"]} ram-density-{settings["density"]} '
+    style += f'ram-align-{settings["alignment"]} ram-width-{settings["width"]}'
     attrs = 'class="ram-title notranslate" translate="no"' if brand else 'class="ram-title"'
-    render_html(f'<div><h1 {attrs}>{h(title)}</h1><p class="ram-subtitle">{h(subtitle)}</p></div>')
+    render_html(f'<div class="{style}"><h1 {attrs}>{h(settings["title"] or title)}</h1>'
+                f'<p class="ram-subtitle">{h(settings["subtitle"] or subtitle)}</p></div>')
+
+
+def heading(title, subtitle, *, brand=False):
+    values = HEADING_OVERRIDE.get() if not brand else None
+    if values is not None:
+        HEADING_OVERRIDE.set(None)
+    preview_heading(title, subtitle, values or {}, brand=brand)
 
 
 def table(data, columns, empty="Nenhum registro encontrado."):

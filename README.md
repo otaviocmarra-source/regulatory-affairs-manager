@@ -94,9 +94,10 @@ ao cadastro existente. A área **Conectar ChatGPT** permite desvincular a conta.
 ### Uso da assinatura no Assistente Regulatório
 
 Peça autorização específica à OpenAI para usar o plano ChatGPT em um aplicativo
-hospedado. Ative `RAM_SIWC_PLAN_ENABLED=1` somente após a liberação do cliente para os
-escopos de uso do plano. A autorização do usuário é feita separadamente em **Conectar
-ChatGPT** e pode ser revogada nessa tela. O armazenamento criptografado usa a proteção
+hospedado. A inferência permanece bloqueada pelo orçamento de R$ 0,00 até que as condições da
+OpenAI permitam comprovar a ausência de excedentes cobrados. A variável
+`RAM_SIWC_PLAN_ENABLED` sozinha não ativa a inferência. Quando elegível, a autorização
+do usuário ocorre separadamente em **Conectar ChatGPT** e pode ser revogada nessa tela. O armazenamento criptografado usa a proteção
 `RAM_AI_MASTER_KEY` do servidor. Mantenha estável essa chave entre as atualizações.
 Este fluxo exige [créditos pós-limite desativados](https://chatgpt.com/settings/usage),
 consentimento por consulta e dados fictícios. O modelo propõe ações ao mesmo fluxo de
@@ -132,3 +133,20 @@ da conexão consulta o catálogo de modelos sem gerar conteúdo. A geração no 
 só é oferecida após configurar a chave, com confirmação explícita por chamada,
 limites por dia e mês e entrada fictícia. Anexos são processados apenas localmente
 e continuam sujeitos à autorização de arquivos do ambiente.
+
+## Orçamento e Painel de Supervisor
+
+A aplicação executa a interpretação de comandos e a revisão local sem transmitir arquivos
+para provedores de inferência. O servidor bloqueia OpenAI API, Gemini e inferência com
+assinatura enquanto não houver uma garantia de uso da franquia sem cobranças adicionais. O OAuth
+oficial de identidade continua independente. Para pedir habilitação no Render, use o
+[formulário de interesse da OpenAI](https://openai.com/form/sign-in-with-chatgpt-interest/).
+
+Administradores podem abrir **Editar página** no cabeçalho ou navegar pelo **Painel de
+Supervisor**. Apresentação e formulário têm rascunhos privados e ações próprias de publicação.
+Publicações e restaurações criam versões auditadas. As regras de integridade dos registros
+continuam aplicadas. Use **Salvar como rascunho** no cadastro para guardar os campos parciais.
+Novos anexos precisam ser selecionados novamente antes de confirmar.
+
+Consulte a [matriz permanente de requisitos](REQUISITOS.md) para acompanhar cobertura e
+integrações pendentes.

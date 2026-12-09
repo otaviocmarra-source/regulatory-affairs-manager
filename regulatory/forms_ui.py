@@ -3,13 +3,14 @@ from contextvars import ContextVar
 from copy import deepcopy
 from datetime import date
 from pathlib import Path
+import re
 from urllib.parse import urlencode
 from uuid import uuid4
 
 import pandas as pd
 import streamlit as st
 
-from regulatory import auth, db, form_config as config, lifecycle, ui
+from regulatory import anvisa, auth, db, form_config as config, lifecycle, page_config, ui
 
 ACTOR = ContextVar("form_actor", default=None)
 ORDER = st.components.v2.component(
@@ -27,47 +28,151 @@ def target_label(labels, key):
     return labels.get(key, key)
 
 
+def condition_picker(module, key, current=None):
+    fields = [name for name in config.CONDITION_FIELDS if name in config.BUILTINS[module]]
+    if not fields:
+        return None
+    existing = current or {}
+    selected = st.selectbox("Campo que determina a obrigatoriedade", [None, *fields],
+                            index=fields.index(existing["field"]) + 1 if existing.get("field") in fields else 0,
+                            format_func=lambda name: config.CONDITION_FIELDS.get(name, "Sem condição"), key=f"{key}_condition_field")
+    if selected is None:
+        return None
+    value = st.text_input("Valor que torna o campo obrigatório", existing.get("value", ""), max_chars=100, key=f"{key}_condition_value")
+    return {"field": selected, "value": value.strip()}
+
+
+def apply_local_edit(item, command):
+    words = anvisa.normalized(command)
+    quoted = re.findall(r'["“]([^"”]+)["”]', command)
+    if "opcional" in words or "obrigatorio" in words:
+        item["required"] = "opcional" not in words
+        item.pop("required_if", None)
+    elif words.startswith(("oculte", "remova", "inative", "mostre", "ative")):
+        item["active"] = words.startswith(("mostre", "ative"))
+    elif words.startswith("renomeie") and quoted:
+        item["title"] = quoted[-1].strip()[:100]
+    elif "nova opcao" in words and quoted and item["kind"] in {"choice", "multi", "table"}:
+        option = quoted[-1].strip()[:100]
+        if option.casefold() not in {value.casefold() for value in item["options"]}:
+            item["options"].append(option)
+    elif "referencia" in words and quoted and item["kind"] == "reference":
+        target = next((key for key, value in config.REFERENCES.items() if anvisa.normalized(value[0]) == anvisa.normalized(quoted[-1])), None)
+        if not target:
+            raise ValueError("Use o nome de um cadastro de origem entre aspas.")
+        item["target"] = target
+    else:
+        raise ValueError('Use um comando como “Torne opcional”, “Renomeie para "Novo título"” ou “Oculte este campo”.')
+
+
 def new_item(kind, previous):
     number = len(previous) + 1
-    names = {"text": "Novo critério", "section": "Nova seção", "group": "Novo quadro", "table": "Nova tabela"}
+    names = {"text": "Novo critério", "section": "Nova seção", "group": "Novo quadro", "table": "Nova tabela",
+             "reference": "Nova referência", "calculated": "Novo cálculo", "choice": "Novo atributo"}
     return {"id": f"c_{uuid4().hex[:8]}", "title": f"{names[kind]} {number}", "kind": kind, "active": True,
-            "required": False, "width": 100 if kind == "table" else 50, "options": ["Coluna"] if kind == "table" else [],
-            "target": "", "default": None, "formula": ""}
+            "required": False, "width": 100 if kind == "table" else 50,
+            "options": ["Coluna"] if kind == "table" else ["Opção"] if kind == "choice" else [],
+            "target": "products" if kind == "reference" else "", "default": None,
+            "formula": "0" if kind == "calculated" else "", "help": ""}
 
 
 @st.dialog("Personalizar formulário", width="large")
 def editor(module, labels, base_key, actor):
+    layout_editor(module, labels, base_key, actor)
+
+
+def layout_editor(module, labels, base_key, actor, *, inline=False):
     key = f"ram_structure_{base_key}"
     schema = config.structure(module)
     draft = st.session_state.get(key)
     if draft is None:
-        draft = {"revision": schema.revision, "items": deepcopy(schema.items), "titles": schema.titles.copy(), "focus": None}
+        draft = page_config.private_draft(actor, f"form:{module}") if inline else None
+        if draft is None:
+            draft = {"revision": schema.revision, "items": deepcopy(schema.items), "titles": schema.titles.copy(),
+                     "rules": deepcopy(schema.rules), "focus": None}
+        draft.setdefault("rules", deepcopy(schema.rules))
         st.session_state[key] = draft
+    def snapshot():
+        return deepcopy({name: draft[name] for name in ("items", "titles", "rules", "focus")})
+
+    def changed(first, second):
+        return any(first[name] != second[name] for name in ("items", "titles", "rules"))
+
+    baseline = snapshot()
+    tracker = st.session_state.setdefault(f"{key}_changes", {"before": [], "after": [], "last": baseline, "epoch": 0})
+    tracker["last"].setdefault("rules", {})
+    if changed(baseline, tracker["last"]):
+        tracker["before"].append(tracker["last"])
+        tracker["before"] = tracker["before"][-30:]
+        tracker["after"].clear()
+        tracker["last"] = baseline
+    if inline:
+        def jump(source, destination):
+            tracker[destination].append(tracker["last"])
+            restored = tracker[source].pop()
+            draft.update(deepcopy(restored))
+            tracker["last"] = restored
+            tracker["epoch"] += 1
+
+        undo, redo, discard = st.columns([1, 1, 2])
+        undo.button("Desfazer", key=f"{key}_undo", disabled=not tracker["before"], on_click=jump, args=("before", "after"))
+        redo.button("Refazer", key=f"{key}_redo", disabled=not tracker["after"], on_click=jump, args=("after", "before"))
+        if discard.button("Reabrir versão publicada", key=f"{key}_fresh"):
+            st.session_state.pop(key, None)
+            st.session_state.pop(f"{key}_changes", None)
+            page_config.save_draft(actor, f"form:{module}", None)
+            st.rerun()
+    key = f'{key}_v{tracker["epoch"]}'
     items = draft["items"]
     st.subheader(config.MODULES[module])
     st.caption(f'Versão publicada {schema.revision}. As mudanças ficam no rascunho até salvar a configuração.')
 
     def add(kind):
         item = new_item(kind, items)
-        items.append(item)
+        position = next((index for index, entry in enumerate(items) if inline and entry["id"] == draft["focus"]), len(items) - 1)
+        items.insert(position + 1, item)
         draft["focus"] = item["id"]
 
     actions = st.columns(4)
     for col, (kind, label) in zip(actions, (("text", "+ Novo critério"), ("section", "+ Adicionar seção"),
                                           ("group", "+ Adicionar quadro"), ("table", "+ Adicionar tabela"))):
         col.button(label, key=f"{key}_add_{kind}", width="stretch", on_click=add, args=(kind,), disabled=len(items) >= config.LIMIT)
+    if inline:
+        with st.popover("+ Adicionar ao formulário ou à seção selecionada"):
+            for kind, label in (("text", "Campo de preenchimento"), ("section", "Título ou seção"), ("choice", "Atributo com opções"),
+                                ("group", "Quadro"), ("table", "Tabela"), ("reference", "Referência"), ("calculated", "Campo calculado")):
+                st.button(label, on_click=add, args=(kind,), key=f"{key}_add_menu_{kind}", disabled=len(items) >= config.LIMIT)
 
     contents, standard, revisions = st.tabs(["Campos e organização", "Títulos dos campos de origem", "Histórico e restauração"])
     with contents:
         if items:
             by_id = {item["id"]: item for item in items}
+            selector = f'{key}_selector_{len(items)}'
             selected = st.selectbox("Critério ou seção", list(by_id), index=list(by_id).index(draft["focus"]) if draft["focus"] in by_id else 0,
                                     format_func=lambda ident: by_id[ident]["title"] + (" · Inativo" if not by_id[ident]["active"] else ""),
-                                    key=f'{key}_selector_{len(items)}')
+                                    key=selector)
             draft["focus"] = selected
             item = by_id[selected]
             field_key = f"{key}_{selected}"
+            if inline:
+                with st.expander("Editar com IA · regras locais"):
+                    command = st.text_input("Comando para o campo selecionado", key=f"{field_key}_command")
+                    if st.button("Aplicar comando ao rascunho", key=f"{field_key}_apply_command"):
+                        try:
+                            apply_local_edit(item, command)
+                        except ValueError as error:
+                            st.error(str(error))
+                        else:
+                            tracker["epoch"] += 1
+                            st.rerun()
             item["title"] = st.text_input("Título", item["title"], max_chars=100, key=f"{field_key}_title").strip()
+            if inline:
+                item["help"] = st.text_area("Texto explicativo", item.get("help", ""), max_chars=350, key=f"{field_key}_help").strip()
+                if item["kind"] == "table" and st.button("+ Adicionar coluna", key=f"{field_key}_column", disabled=len(item["options"]) >= 12):
+                    label = next(f"Coluna {i}" for i in range(1, 14) if f"Coluna {i}" not in item["options"])
+                    item["options"].append(label)
+                    st.session_state.pop(f"{field_key}_options", None)
+                    st.rerun()
             item["active"] = st.checkbox("Ativo", item["active"], key=f"{field_key}_active")
             index = items.index(item)
             position = st.number_input("Posição no formulário", 1, len(items), index + 1, key=f"{field_key}_position_{index}")
@@ -83,12 +188,21 @@ def editor(module, labels, base_key, actor):
                 item["width"] = width.selectbox("Largura", config.WIDTHS, index=config.WIDTHS.index(item["width"]),
                                                 format_func=lambda value: f"{value}%", key=f"{field_key}_width")
                 item["required"] = kind != "calculated" and st.checkbox("Campo obrigatório", item["required"], key=f"{field_key}_required")
+                if inline and kind != "calculated":
+                    item["locked"] = st.checkbox("Somente leitura", item.get("locked", False), key=f"{field_key}_locked")
+                    if not item["required"]:
+                        item["required_if"] = condition_picker(module, field_key, item.get("required_if"))
+                    else:
+                        item.pop("required_if", None)
                 if kind in {"choice", "multi", "table"}:
                     label = "Colunas (uma por linha)" if kind == "table" else "Opções de seleção (uma por linha)"
                     raw = st.text_area(label, "\n".join(item["options"]), key=f"{field_key}_options")
                     item["options"] = [part.strip() for part in raw.splitlines() if part.strip()]
                 if kind == "reference":
                     targets = list(config.REFERENCES)
+                    saved = db.rows("SELECT COUNT(*) AS total FROM form_values WHERE module=?", (module,))[0]["total"]
+                    if saved:
+                        st.caption(f'{saved} cadastro(s) têm valores personalizados neste módulo. A publicação impede trocar a origem de referências já usadas.')
                     item["target"] = st.selectbox("Cadastro de origem", targets,
                                                   index=targets.index(item["target"]) if item["target"] in targets else 0,
                                                   format_func=lambda value: config.REFERENCES[value][0], key=f"{field_key}_target")
@@ -116,11 +230,29 @@ def editor(module, labels, base_key, actor):
                     order = st.session_state.get(order_key, {}).get("order", [])
                     if len(order) == len(items) and set(order) == set(by_id):
                         items[:] = [by_id[ident] for ident in order]
+                        if inline:
+                            st.session_state.pop(selector, None)
 
                 ORDER(key=order_key, data={"rows": items}, default={"order": []}, on_order_change=apply_order)
         else:
             st.info("Adicione um critério ou uma seção para personalizar este formulário.")
         with st.expander("Prévia da estrutura"):
+            if inline:
+                try:
+                    config.specification(module, deepcopy(items), draft["titles"].copy(), draft["rules"])
+                except ValueError as error:
+                    st.info(str(error))
+                else:
+                    render(module, config.Structure(draft["revision"], items, draft["titles"]), config.Values(0, {}, {}),
+                           f"{key}_sample", read_only=True)
+                    for entry in items:
+                        if entry["active"]:
+                            def choose(ident):
+                                draft["focus"] = ident
+                                st.session_state[selector] = ident
+
+                            st.button(f'Editar {entry["title"]}', on_click=choose, args=(entry["id"],),
+                                      key=f'{key}_pick_{entry["id"]}')
             ui.table([{"title": item["title"], "kind": config.TYPES.get(item["kind"], config.LAYOUTS.get(item["kind"])),
                        "required": "Sim" if item["required"] else "Não", "width": f'{item["width"]}%'}
                       for item in items if item["active"]],
@@ -137,6 +269,17 @@ def editor(module, labels, base_key, actor):
             else:
                 draft["titles"][field] = renamed
         st.caption("Os controles de sistema mantêm seus tipos e regras de validação.")
+        if inline and module in config.BUILTIN_RULES:
+            for field, label in config.BUILTIN_RULES[module].items():
+                st.markdown(f"**{label}**")
+                rule_key = f"{key}_rule_{field}"
+                rule = draft["rules"].get(field, {})
+                mandatory = st.checkbox("Obrigatório em todos os cadastros", rule.get("required", False), key=f"{rule_key}_required")
+                conditional = condition_picker(module, rule_key, rule.get("required_if")) if not mandatory else None
+                if mandatory or conditional:
+                    draft["rules"][field] = {"required": mandatory, "required_if": conditional}
+                else:
+                    draft["rules"].pop(field, None)
     with revisions:
         versions = config.history(module)
         ui.table(versions, {"revision": "Versão", "actor": "Responsável", "changed_at": "Data e hora", "restored_from": "Restaurada de"},
@@ -147,23 +290,38 @@ def editor(module, labels, base_key, actor):
         confirm = st.checkbox("Confirmar restauração", key=f"{key}_restore_approved")
         if st.button("Restaurar configuração anterior", key=f"{key}_restore", disabled=not confirm):
             try:
-                config.publish(module, [], {}, draft["revision"], actor, restore=version)
+                if inline:
+                    page_config.save_form(module, actor, draft, restore=version)
+                else:
+                    config.publish(module, [], {}, draft["revision"], actor, restore=version)
             except ValueError as error:
                 st.error(str(error))
             else:
-                st.session_state.pop(key, None)
+                st.session_state.pop(f"ram_structure_{base_key}", None)
+                st.session_state.pop(f"ram_structure_{base_key}_changes", None)
                 ui.flash("Configuração anterior restaurada como nova versão.")
     save, cancel = st.columns(2)
-    if save.button("Salvar configuração do formulário", type="primary", key=f"{key}_save"):
+    if save.button("Publicar alterações do formulário" if inline else "Salvar configuração do formulário", type="primary", key=f"{key}_save"):
         try:
-            config.publish(module, deepcopy(items), draft["titles"], draft["revision"], actor)
+            if inline:
+                page_config.save_form(module, actor, draft)
+            else:
+                config.publish(module, deepcopy(items), draft["titles"], draft["revision"], actor)
         except ValueError as error:
             st.error(str(error))
         else:
-            st.session_state.pop(key, None)
+            st.session_state.pop(f"ram_structure_{base_key}", None)
+            st.session_state.pop(f"ram_structure_{base_key}_changes", None)
             ui.flash("Configuração do formulário salva.")
-    if cancel.button("Fechar editor e descartar rascunho", key=f"{key}_close"):
-        st.session_state.pop(key, None)
+    if cancel.button("Salvar rascunho do formulário" if inline else "Fechar editor e descartar rascunho", key=f"{key}_close"):
+        if inline:
+            page_config.save_draft(actor, f"form:{module}", draft)
+            st.success("Rascunho privado salvo no banco.")
+        else:
+            st.session_state.pop(f"ram_structure_{base_key}", None)
+            st.session_state.pop(f"ram_structure_{base_key}_changes", None)
+            st.rerun()
+    if inline and changed(draft, tracker["last"]):
         st.rerun()
 
 
@@ -213,7 +371,7 @@ def render(module, layout, previous, prefix, read_only=False, proposed=None, rec
                 except ValueError:
                     column.caption("Confira o valor extraído para " + item["title"] + ".")
             with column:
-                new = widget(item, value, f"{prefix}_{ident}", read_only, links, numbers, module, record_id)
+                new = widget(item, value, f"{prefix}_{ident}", read_only or item.get("locked", False), links, numbers, module, record_id)
             results[ident] = new
             if item["kind"] == "number":
                 numbers[ident] = new
@@ -223,6 +381,8 @@ def render(module, layout, previous, prefix, read_only=False, proposed=None, rec
         if item["kind"] in config.LAYOUTS:
             draw()
             st.subheader(item["title"], divider="gray" if item["kind"] == "group" else False)
+            if item.get("help"):
+                st.text(item["help"])
         else:
             if sum(entry["width"] for entry in pending) + item["width"] > 100:
                 draw()
@@ -234,7 +394,10 @@ def render(module, layout, previous, prefix, read_only=False, proposed=None, rec
 def widget(item, value, key, read_only, links, numbers, module, record_id):
     kind = item["kind"]
     label = item["title"] + (" *" if item["required"] else "")
-    kwargs = {"key": key, "disabled": read_only}
+    hint = item.get("help", "")
+    if rule := item.get("required_if"):
+        hint = (hint + " " if hint else "") + f'Obrigatório quando {config.CONDITION_FIELDS[rule["field"]]} for {rule["value"]}.'
+    kwargs = {"key": key, "disabled": read_only, "help": hint or None}
     try:
         value = config.clean_value(item, value)
     except ValueError:
@@ -259,6 +422,8 @@ def widget(item, value, key, read_only, links, numbers, module, record_id):
         if value and value not in mapping:
             mapping[value] = "Vínculo não acessível"
         identifiers = list(mapping)
+        if not identifiers and not read_only:
+            st.caption(f'Nenhum cadastro disponível em {config.REFERENCES[item["target"]][0]}. Cadastre a origem ou salve como rascunho.')
         return st.selectbox(label, identifiers, index=identifiers.index(value) if value in mapping else None,
                             format_func=mapping.get, placeholder="Selecione um cadastro", **kwargs)
     if kind == "calculated":
@@ -268,7 +433,9 @@ def widget(item, value, key, read_only, links, numbers, module, record_id):
     if kind == "table":
         frame = pd.DataFrame(value or [], columns=item["options"], dtype=str)
         st.caption(label)
-        edited = st.data_editor(frame, hide_index=True, num_rows="dynamic", width="stretch", **kwargs)
+        if item.get("help"):
+            st.text(item["help"])
+        edited = st.data_editor(frame, hide_index=True, num_rows="dynamic", width="stretch", key=key, disabled=read_only)
         return edited.fillna("").astype(str).values.tolist()
     if value and record_id:
         query = urlencode({"module": module, "record": record_id, "criterion": item["id"]})

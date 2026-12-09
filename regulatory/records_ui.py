@@ -3,7 +3,7 @@ from urllib.parse import urlencode, urlsplit
 
 import streamlit as st
 
-from regulatory import anvisa, anvisa_ui, assistant_ui, calendar_ui, db, form_config, forms_ui, knowledge, lifecycle_ui, portfolio_ui, ui
+from regulatory import anvisa, anvisa_ui, assistant_ui, calendar_ui, db, form_config, forms_ui, knowledge, lifecycle_ui, portfolio_ui, record_drafts, ui
 from regulatory.templates import CERT_STATUS, LABEL_STATUS, LAW_STATUS, PROCESS_STATUS, PRODUCT_STATUS, REQUIREMENT_STATUS
 
 
@@ -18,6 +18,8 @@ def open_prerequisite(page, label, **filters):
 
 def record_form(table, current, fields, prefix, required, prepare=None, *, suggestions=None, custom_suggestions=None):
     ident = current.get("id")
+    account = forms_ui.ACTOR.get()
+    subject = f'{table}:{ident or "new"}:{prefix}'
     baseline_key = f"ram_edit_baseline_{prefix}"
     revision_key = f"ram_form_revision_{prefix}"
     baseline = st.session_state.get(baseline_key)
@@ -27,7 +29,16 @@ def record_form(table, current, fields, prefix, required, prepare=None, *, sugge
         st.session_state[baseline_key] = dict(current)
     original = st.session_state.get(baseline_key)
     expected = {key: original[key] for key in db.TABLES[table]} if original else None
-    shown = {**(original or current), **(suggestions or {})}
+    draft = st.session_state.get(f"{baseline_key}_draft_{ident}")
+    if draft is None:
+        draft = record_drafts.load(account, subject)
+        st.session_state[f"{baseline_key}_draft_{ident}"] = draft
+    if draft and draft.get("original") != expected:
+        st.warning("O registro foi alterado depois deste rascunho. Confira os dados da versão atual.")
+        draft = {}
+    elif draft:
+        st.caption("Rascunho privado recuperado. O cadastro só é atualizado ao confirmar.")
+    shown = {**(original or current), **draft.get("values", {}), **(suggestions or {})}
     revision = st.session_state.get(revision_key, 0)
     layout, extra = None, None
     if table in form_config.MODULES:
@@ -60,15 +71,31 @@ def record_form(table, current, fields, prefix, required, prepare=None, *, sugge
                                           max_chars=2500 if kind == "area" else 500, widget_key=widget_key)
                 values[key] = value
         custom = forms_ui.render(table, layout, extra, f"{prefix}_{ident}_{revision}_{layout.revision}",
-                                 proposed=custom_suggestions, record_id=ident) if layout else None
+                                 proposed=draft.get("custom", {}) | (custom_suggestions or {}), record_id=ident) if layout else None
         save, cancel = st.columns(2)
         saved = save.form_submit_button("Salvar alterações" if ident else "Salvar cadastro" if layout else "Salvar registro", type="primary")
+        draft_requested = account is not None and save.form_submit_button("Salvar como rascunho", key=f"{prefix}_draft_{ident}_{revision}")
         cancelled = cancel.form_submit_button("Cancelar")
+    if draft_requested:
+        payload = {"original": expected, "values": values, "custom": record_drafts.fields(custom)}
+        record_drafts.save(account, subject, payload)
+        st.session_state[f"{baseline_key}_draft_{ident}"] = payload
+        st.success("Rascunho privado salvo. Anexos novos precisam ser selecionados outra vez antes de confirmar.")
     if cancelled:
         reset_editor()
         ui.flash("Alterações descartadas.")
     if saved:
-        ui.save_record(table, current, values, required, prepare=prepare, expected=expected, on_saved=reset_editor, custom=custom)
+        def finalized():
+            record_drafts.clear(account, subject)
+            st.session_state.pop(f"{baseline_key}_draft_{ident}", None)
+            reset_editor()
+
+        names = {key: layout.titles.get(key, title) if layout else title for key, title, *_ in fields}
+        missing = [names.get(key, key).rstrip(" *") for key in required if not values.get(key)]
+        if missing:
+            st.error("Preencha os campos pendentes: " + ", ".join(missing) + ".")
+        else:
+            ui.save_record(table, current, values, required, prepare=prepare, expected=expected, on_saved=finalized, custom=custom)
 
 
 def panel(title, description, records, columns, formatter, prefix, can_edit, editor, *, hide_table=False):

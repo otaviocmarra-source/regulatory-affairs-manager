@@ -65,3 +65,58 @@ class AssistantAgentTests(unittest.TestCase):
         messages, proposals = agent.conversation_messages(self.reader, conversation)
         self.assertFalse(proposals)
         self.assertIn("Nenhum produto autorizado", messages[-1]["content"])
+
+    def test_local_registration_and_editor_persist_with_permissions(self):
+        from regulatory import page_config
+
+        conversation = agent.start(self.admin)
+
+        def apply(command):
+            agent.ask(self.admin, conversation, command)
+            _, proposals = agent.conversation_messages(self.admin, conversation)
+            return agent.decide(self.admin, proposals[0]["id"], True)
+
+        apply('Cadastre um fabricante chamado "Controle Fictício"\nPaís: Brasil')
+        apply('Cadastre um produto chamado "Dispositivo de Teste"\nClasse de risco III ou IV: IV\nNome ou código do fabricante: Controle Fictício')
+        code = db.rows("SELECT code FROM products")[0]["code"]
+        apply(f'Cadastre um processo\nCódigo interno do produto: {code}\nAssunto: Regularização de teste\nNúmero do processo: 25351.123456/2026-01')
+        apply('Cadastre uma exigência chamada "Resposta fictícia"\nNúmero do processo: 25351.123456/2026-01\nPrazo: 31/12/2026')
+        self.assertEqual(db.rows("SELECT due FROM requirements")[0]["due"], "2026-12-31")
+        report = 'Crie um campo de referência chamado "Fabricante alternativo"\nMódulo: Produtos\nCadastro de origem: Fabricantes'
+        apply(report)
+        item = form_config.structure("products").items[0]
+        self.assertEqual((item["kind"], item["target"]), ("reference", "manufacturers"))
+        page_config.save_draft(self.admin, "page:produtos", {"title": "Portfólio de teste"})
+        with self.assertRaises(ValueError):
+            page_config.private_draft(self.reader, "page:produtos")
+        page_config.publish("produtos", 0, {"title": "Portfólio publicado"}, self.admin)
+        db.initialize(demo=False)
+        self.assertEqual(page_config.published()["produtos"]["title"], "Portfólio publicado")
+        self.assertIsNone(page_config.private_draft(self.admin, "page:produtos"))
+        with self.assertRaises(ValueError):
+            page_config.publish("produtos", 0, {"title": "Versão antiga"}, self.admin)
+        page_config.publish("produtos", 1, {}, self.admin, restore=0)
+        self.assertEqual(page_config.published()["produtos"]["title"], "")
+        self.assertEqual(db.rows("SELECT code FROM products")[0]["code"], code)
+
+    def test_private_drafts_and_conditional_anvisa_requiredness(self):
+        from regulatory import anvisa, record_drafts
+
+        record_drafts.save(self.admin, "anvisa:new", {"product": {"name": "Cadastro fictício incompleto"}})
+        self.assertTrue(record_drafts.load(self.admin, "anvisa:new"))
+        self.assertEqual(record_drafts.load(self.reader, "anvisa:new"), {})
+        with self.assertRaises(ValueError):
+            record_drafts.save(self.reader, "anvisa:new", {})
+        rule = {"registration_number": {"required": False, "required_if": {"field": "status", "value": "Registrado"}}}
+        form_config.publish("products", [], {}, 0, self.admin, rules=rule)
+        maker = dict(name="Fabricante fictício", country="Brasil", identifier="", site="", contact="", notes="")
+        product = dict(code="", name="Dispositivo fictício", risk_class="III", category="", manufacturer_id=None,
+                       status="Registrado", owner="", notes="")
+        values = {key: None for key in anvisa.DETAIL_FIELDS}
+        with self.assertRaisesRegex(ValueError, "número do registro ANVISA"):
+            anvisa.save_registration(values, self.admin.name, product=product, manufacturer=maker)
+        self.assertFalse(db.rows("SELECT id FROM manufacturers"))
+        anvisa.save_registration(values, self.admin.name, product=product | {"status": "Em desenvolvimento"}, manufacturer=maker)
+        self.assertEqual(db.rows("SELECT status FROM products")[0]["status"], "Em desenvolvimento")
+        record_drafts.clear(self.admin, "anvisa:new")
+        self.assertFalse(record_drafts.load(self.admin, "anvisa:new"))

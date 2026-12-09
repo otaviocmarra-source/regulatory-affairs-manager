@@ -1,7 +1,7 @@
 """Persisted form structure, validation and custom values."""
 import ast
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 import json
 import math
@@ -22,6 +22,8 @@ TYPES = {
     "reference": "Informação vinculada a outro cadastro", "calculated": "Campo calculado", "table": "Tabela",
 }
 LAYOUTS = {"section": "Seção", "group": "Quadro"}
+CONDITION_FIELDS = {"status": "Situação ou status", "risk_class": "Classe de risco", "market": "Mercado"}
+BUILTIN_RULES = {"products": {"registration_number": "Número do registro ANVISA"}}
 WIDTHS = (33, 50, 100)
 LIMIT = 60
 ATTACHMENT_MAX = 5 * 1024 * 1024
@@ -47,6 +49,7 @@ class Structure:
     revision: int
     items: list
     titles: dict
+    rules: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -89,7 +92,7 @@ def load_from(con, module, revision=None):
     if not row:
         return Structure(0, [], {})
     data = json.loads(row["structure"])
-    return Structure(row["revision"], data["items"], data["titles"])
+    return Structure(row["revision"], data["items"], data["titles"], data.get("rules", {}))
 
 
 def structure(module, revision=None):
@@ -224,7 +227,17 @@ def calculate(item, numbers):
         return None
 
 
-def specification(module, items, titles):
+def matches_condition(rule, data):
+    return bool(rule and str(data.get(rule["field"], "")).strip().casefold() == rule["value"].casefold())
+
+
+def validate_condition(module, rule):
+    if rule and (not isinstance(rule, dict) or rule.get("field") not in CONDITION_FIELDS.keys() & BUILTINS[module]
+                 or not isinstance(rule.get("value"), str) or not 1 <= len(rule["value"].strip()) <= 100):
+        raise ValueError("Escolha um campo de condição e informe o valor que torna o preenchimento obrigatório.")
+
+
+def specification(module, items, titles, rules=None):
     if not isinstance(items, list) or len(items) > LIMIT or set(titles) - BUILTINS[module]:
         raise ValueError("A configuração do formulário é inválida.")
     known_ids, active_names = set(), set()
@@ -233,6 +246,8 @@ def specification(module, items, titles):
         title, kind = item["title"], item["kind"]
         if not title.strip() or len(title) > 100 or item["id"] in known_ids:
             raise ValueError("Use títulos entre 1 e 100 caracteres e mantenha os critérios distintos.")
+        if not isinstance(item.get("help", ""), str) or len(item.get("help", "")) > 350:
+            raise ValueError("Use textos explicativos de até 350 caracteres.")
         known_ids.add(item["id"])
         if item["active"] and kind not in LAYOUTS:
             if title.casefold() in active_names:
@@ -240,6 +255,7 @@ def specification(module, items, titles):
             active_names.add(title.casefold())
         if kind in LAYOUTS:
             continue
+        validate_condition(module, item.get("required_if"))
         if kind not in TYPES or item["width"] not in WIDTHS:
             raise ValueError(f'Confira o tipo e a largura de {title}.')
         if kind in {"choice", "multi", "table"}:
@@ -251,11 +267,17 @@ def specification(module, items, titles):
         if kind == "calculated" and item["active"]:
             formula_tree(item, numbers)
         item["default"] = clean_value(item, item["default"])
+        if item.get("locked") and (item["required"] or item.get("required_if")) and blank(item["default"]):
+            raise ValueError(f'{title} precisa de valor padrão para ser obrigatório e somente leitura.')
     if any(not title.strip() or len(title) > 100 for title in titles.values()):
         raise ValueError("Confira os títulos dos campos de origem.")
+    for key, rule in (rules or {}).items():
+        if key not in BUILTIN_RULES.get(module, {}):
+            raise ValueError("O campo de origem tem regras operacionais fixas.")
+        validate_condition(module, rule.get("required_if"))
 
 
-def publish(module, items, titles, expected_revision, actor, *, restore=None, connection=None):
+def publish(module, items, titles, expected_revision, actor, *, restore=None, connection=None, rules=None):
     with (db.connect() if connection is None else nullcontext(connection)) as con:
         if connection is None or isinstance(con, db.PostgresConnection):
             db.lock_write(con, f"form_schema:{module}")
@@ -267,12 +289,13 @@ def publish(module, items, titles, expected_revision, actor, *, restore=None, co
         previous = load_from(con, module)
         if previous.revision != expected_revision:
             raise ValueError("Outra pessoa publicou uma configuração. Reabra o editor para conferir a versão atual.")
+        rules = previous.rules if rules is None else rules
         if restore is not None:
             chosen = load_from(con, module, restore)
             if restore and not chosen.revision:
                 raise ValueError("Versão indisponível.")
-            items, titles = chosen.items, chosen.titles
-        specification(module, items, titles)
+            items, titles, rules = chosen.items, chosen.titles, chosen.rules
+        specification(module, items, titles, rules)
         new_items = {item["id"]: item for item in items}
         # Field types are traced back through revisions so a temporarily inactive or restored criterion
         # cannot turn an old attachment or record ID into an unrelated value.
@@ -295,11 +318,11 @@ def publish(module, items, titles, expected_revision, actor, *, restore=None, co
         if incompatible:
             detail = ", ".join(f"{title} ({count})" for title, count in incompatible.items())
             raise ValueError("A configuração é incompatível com valores salvos nos critérios: " + detail + ".")
-        if previous.items == items and previous.titles == titles:
+        if previous.items == items and previous.titles == titles and previous.rules == rules:
             raise ValueError("A estrutura permanece igual à versão publicada.")
         con.execute("""INSERT INTO form_versions(module, revision, structure, actor, changed_at, restored_from)
                        VALUES (?, ?, ?, ?, ?, ?)""",
-                    (module, previous.revision + 1, json.dumps({"items": items, "titles": titles}, ensure_ascii=False),
+                    (module, previous.revision + 1, json.dumps({"items": items, "titles": titles, "rules": rules}, ensure_ascii=False),
                      actor.name if actor else "Administração local", db.timestamp(), restore))
         return previous.revision + 1
 
@@ -309,6 +332,11 @@ def transition(old, item, value):
         raise ValueError("O tipo não pode ser convertido.")
     if old and item["kind"] == "reference" and old["target"] != item["target"]:
         raise ValueError("A origem do vínculo não pode ser alterada com valores existentes.")
+    if old and old["kind"] == item["kind"] == "table":
+        positions = {name.casefold(): index for index, name in enumerate(old["options"])}
+        if any(name.casefold() in positions and positions[name.casefold()] != index
+               for index, name in enumerate(item["options"])):
+            raise ValueError("As colunas com dados guardados não podem trocar de posição.")
     return clean_value(item, value)
 
 
@@ -350,14 +378,19 @@ def save_values(con, module, record_id, submission):
         raise ValueError("A configuração ou os valores foram atualizados. Reabra o cadastro antes de salvar.")
     values = prior.fields.copy()
     origins = prior.origins.copy()
+    core = {}
+    if any(item.get("required_if") for item in schema.items):
+        row = con.execute(f"SELECT * FROM {module} WHERE id=?", (record_id,)).fetchone()
+        core = dict(row) if row else {}
     for item in schema.items:
         ident, kind = item["id"], item["kind"]
         if not item["active"] or kind in LAYOUTS or kind == "calculated":
             continue
         existing = values.get(ident)
         try:
-            value = clean_value(item, submission.fields.get(ident))
-            if item["required"] and blank(value):
+            candidate = values.get(ident, item["default"]) if item.get("locked") else submission.fields.get(ident)
+            value = clean_value(item, candidate)
+            if (item["required"] or matches_condition(item.get("required_if"), core)) and blank(value):
                 raise ValueError("Preencha este critério obrigatório.")
             if kind == "reference" and not blank(value) and value != existing:
                 if value not in {row["id"] for row in linked_records(con, item["target"], submission.scope)}:

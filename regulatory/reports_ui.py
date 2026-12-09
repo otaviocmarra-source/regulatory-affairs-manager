@@ -86,3 +86,26 @@ def page():
         st.caption("Inclui o código e o arquivo de duplo clique. Requer Python já instalado no computador.")
         st.download_button("Baixar pacote de instalação", Path(installer).read_bytes(),
                            "Regulatory-Affairs-Manager-Windows.zip", "application/zip", on_click="ignore")
+
+
+def status_report():
+    ui.heading("Status Report", "Acompanhe projetos, petições, exigências, atividades e prazos por produto.")
+    products = {row["id"]: f'{row["code"]} · {row["name"]}' for row in ui.product_list()}
+    chosen = st.selectbox("Produto", [None, *products], format_func=lambda ident: products.get(ident, "Todos os produtos acessíveis"))
+    condition = "p.id = ?" if chosen else "1 = 1"
+    parameters = (chosen,) if chosen else ()
+    groups = report_groups(["Processos", "Exigências"], chosen)
+    for name, query, columns in (
+        ("Projetos", "SELECT t.*, p.name AS product FROM projects t JOIN products p ON p.id=t.product_id",
+         {"product": "Produto", "name": "Projeto", "status": "Situação", "started": "Início", "deadline": "Prazo", "owner": "Responsável"}),
+        ("Atividades", "SELECT a.*, t.name AS project FROM activities a JOIN projects t ON t.id=a.project_id JOIN products p ON p.id=t.product_id",
+         {"project": "Projeto", "title": "Atividade", "status": "Situação", "due": "Prazo", "owner": "Responsável"}),
+    ):
+        groups[name] = (columns, ui.scoped(query, "p.id", condition=condition, params=parameters))
+    for name, (columns, rows) in groups.items():
+        st.subheader(name)
+        ui.table(rows, columns, "Nenhum registro neste recorte.")
+    st.link_button("Abrir calendário regulatório", "?pagina=prazos&deadline_tabs=Calend%C3%A1rio")
+    ext, mime, generator = FORMATS[st.radio("Exportar Status Report", list(FORMATS), horizontal=True)]
+    if st.button("Gerar Status Report", type="primary"):
+        ui.download("Baixar Status Report", generator("Status Report", groups), "status-report" + ext, mime)

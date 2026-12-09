@@ -186,11 +186,19 @@ def insert_holder(con, record):
 
 
 def save_registration(values, actor, *, product_id=None, revision=0, product=None, manufacturer=None,
-                      holder=None, new_technical_name=None, source="Manual", scope=None,
+                      holder=None, new_technical_name=None, new_registration_status=None, source="Manual", scope=None,
                       product_expected=None, custom=None, manufacturer_custom=None):
     details = validate_details(values)
     with db.connect() as con:
         db.lock_write(con, "anvisa_catalog")
+        from regulatory import form_config
+        if isinstance(con, db.PostgresConnection):
+            db.lock_write(con, "form_schema:products")
+        rule = form_config.load_from(con, "products").rules.get("registration_number", {})
+        if rule and not details["registration_number"]:
+            original = product or (con.execute("SELECT status, risk_class FROM products WHERE id=?", (product_id,)).fetchone() if product_id else None)
+            if rule.get("required") or form_config.matches_condition(rule.get("required_if"), dict(original or {})):
+                raise ValueError("Informe o número do registro ANVISA para esta situação ou salve a ficha como rascunho.")
         if product_id is None:
             if isinstance(con, db.PostgresConnection):
                 db.lock_write(con, "manufacturer_registry")
@@ -212,17 +220,19 @@ def save_registration(values, actor, *, product_id=None, revision=0, product=Non
             if con.execute("SELECT 1 FROM anvisa_holders WHERE cnpj = ?", (record["cnpj"],)).fetchone():
                 raise ValueError("O CNPJ já está cadastrado. Selecione o detentor existente.")
             details["holder_id"] = insert_holder(con, record)
-        if new_technical_name:
-            if scope is not None or details["technical_name_id"]:
-                raise ValueError("Escolha o cadastro existente ou confirme a criação do nome técnico.")
-            label = new_technical_name.strip()
+        for kind, pending in (("technical_name", new_technical_name), ("registration_status", new_registration_status)):
+            if not pending:
+                continue
+            if scope is not None or details[f"{kind}_id"]:
+                raise ValueError("Escolha o cadastro existente ou confirme a criação do atributo.")
+            label = pending.strip()
             key = normalized(label)
             if not key:
-                raise ValueError("Informe o nome técnico.")
-            con.execute("""INSERT INTO anvisa_options (kind, label, normalized) VALUES ('technical_name', ?, ?)
-                           ON CONFLICT (kind, normalized) DO NOTHING""", (label, key))
-            details["technical_name_id"] = con.execute(
-                "SELECT id FROM anvisa_options WHERE kind = 'technical_name' AND normalized = ?", (key,)
+                raise ValueError("Informe o nome do atributo.")
+            con.execute("""INSERT INTO anvisa_options (kind, label, normalized) VALUES (?, ?, ?)
+                           ON CONFLICT (kind, normalized) DO NOTHING""", (kind, label, key))
+            details[f"{kind}_id"] = con.execute(
+                "SELECT id FROM anvisa_options WHERE kind = ? AND normalized = ?", (kind, key)
             ).fetchone()[0]
         for kind in OPTION_LABELS:
             option = details[f"{kind}_id"]

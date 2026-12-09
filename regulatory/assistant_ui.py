@@ -3,13 +3,16 @@ import json
 import streamlit as st
 
 from regulatory import ai, assistant_agent as agent, assistant_provider as provider
-from regulatory import auth, db, documents, form_config as forms, forms_ui, lifecycle, ui
+from regulatory import auth, budget, db, documents, form_config as forms, forms_ui, lifecycle, ui
 from regulatory import siwc_controls, siwc_plan
 
 
 def connection(user):
     st.subheader("Provedores do assistente no site")
     st.caption("O modo local prepara e executa operações autorizadas sem enviar dados a um provedor.")
+    if not budget.inference_allowed():
+        st.info(budget.BLOCKED)
+        return
     if not user.can_admin:
         return
     settings = provider.get()
@@ -75,7 +78,7 @@ def preview(proposal, user):
                                               format_func=forms.MODULES.get)
                         entries[key] = chosen or ""
                     elif key == "type":
-                        allowed = ["text", "long", "number", "date", "boolean", "link"]
+                        allowed = list(forms.TYPES)
                         entries[key] = st.selectbox(name, allowed, index=allowed.index(value) if value in allowed else 0,
                                                     format_func=forms.TYPES.get)
                     else:
@@ -84,7 +87,7 @@ def preview(proposal, user):
                 st.dataframe([{"Campo": name, "Valor proposto": data.get(key) or "A preencher"} for key, name in labels.items()],
                              hide_index=True, width="stretch")
                 entries = {}
-            if module in forms.MODULES and module != "processes":
+            if module in forms.MODULES and proposal["operation"] != "atualizar_processo":
                 layout = forms.structure(module)
                 custom = forms_ui.render(module, layout, forms.Values(0, {}, {}), f"assistant_custom_{ident}_{int(edit)}",
                                          read_only=not edit, proposed=data.get("custom", {}))
@@ -132,9 +135,9 @@ def page(user):
     providers = ["Modo local"]
     if siwc_controls.available(user):
         providers.insert(0, "Assinatura ChatGPT")
-    if provider.get().secret:
+    if budget.inference_allowed() and provider.get().secret:
         providers.append("OpenAI API")
-    selection = st.selectbox("Provedor", providers)
+    selection = st.selectbox("Provedor", providers) if len(providers) > 1 else providers[0]
     model = None
     if selection == "OpenAI API":
         st.caption("Modelo configurado — " + provider.get().model)
@@ -144,7 +147,11 @@ def page(user):
         consent = st.checkbox("O texto é fictício e autorizo o envio ao ChatGPT com meu plano.")
     else:
         consent = False
-        st.caption("Sem envio externo. Exemplos: “Cadastre um fabricante”, “Mostre os prazos”, “Crie um evento denominado Reunião em 21/12/2026”.")
+        st.info("Modo local · R$ 0,00 em IA · Sem envio a provedores externos")
+        with st.expander("Exemplos de comandos locais"):
+            st.text('Cadastre uma exigência chamada "Resposta técnica"\nNúmero do processo: 25351.123456/2026-01\nPrazo: 31/12/2026')
+            st.text('Crie um campo de referência chamado "Fabricante secundário"\nMódulo: Produtos\nCadastro de origem: Fabricantes')
+            st.caption("Você pode copiar um exemplo ou informar o comando e completar os dados na proposta antes de confirmar.")
     if current:
         messages, proposals = agent.conversation_messages(user, current)
         for message in messages:

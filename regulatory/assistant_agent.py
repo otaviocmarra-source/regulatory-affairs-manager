@@ -5,7 +5,7 @@ import re
 from urllib.parse import urlencode
 from uuid import uuid4
 
-from regulatory import anvisa, auth, db, form_config as forms, ui
+from regulatory import anvisa, assistant_local, auth, db, form_config as forms, ui
 from regulatory.templates import PROCESS_STATUS
 
 OPERATIONS = {
@@ -13,14 +13,16 @@ OPERATIONS = {
     "criar_produto": ("Cadastrar produto", "products", {"name": "Nome", "risk_class": "Classe de risco III ou IV",
                                                        "manufacturer": "Nome ou código do fabricante"}),
     "criar_projeto": ("Cadastrar projeto", "projects", {"name": "Nome do projeto", "product": "Código interno do produto",
-                                                      "objective": "Objetivo"}),
+                                                      "objective": "Objetivo", "started": "Início", "due": "Prazo", "status": "Status"}),
     "criar_evento": ("Cadastrar evento no calendário", "calendar_events",
                     {"title": "Título do evento", "due": "Data DD/MM/AAAA", "product": "Código interno do produto (opcional para administradores)"}),
     "atualizar_processo": ("Alterar situação do processo", "processes", {"process": "Número do processo", "status": "Nova situação"}),
-    "criar_campo": ("Criar critério", "settings", {"module": "Módulo", "title": "Título", "type": "Tipo do critério"}),
+    "criar_campo": ("Criar critério", "settings", {"module": "Módulo", "title": "Título", "type": "Tipo do critério",
+                                                    "target": "Cadastro de origem", "options": "Opções separadas por |", "formula": "Fórmula"}),
     "criar_quadro": ("Criar quadro", "settings", {"module": "Módulo", "title": "Título"}),
     "alterar_titulo": ("Alterar título de critério", "settings", {"module": "Módulo", "field": "Título atual", "title": "Novo título"}),
-}
+} | assistant_local.EXTRA
+ADMIN_MODULES = {"settings", "manufacturers", "products", "certificates", "laws"}
 QUERIES = {"consultar_produtos": "Consultar produtos", "consultar_prazos": "Consultar prazos",
            "consultar_formulario": "Consultar estrutura de um formulário"}
 
@@ -39,8 +41,8 @@ def module_name(value):
 
 
 def local_intent(command, source=""):
-    cmd = anvisa.normalized(command)
     text = command.splitlines()[0]
+    cmd = anvisa.normalized(text)
     data = {}
     extracted, _ = anvisa.parse(command + "\n" + source)
     quoted = re.findall(r'["“](.+?)["”]', text)
@@ -62,7 +64,10 @@ def local_intent(command, source=""):
                     title=quoted[-1] if quoted else title)
         if "altere " in cmd or "atualize " in cmd:
             return {"operation": "alterar_titulo", "data": data | {"field": quoted[0] if len(quoted) > 1 else ""}}
-        return {"operation": "criar_quadro" if "quadro" in cmd else "criar_campo", "data": data | {"type": "text"}}
+        kind = "reference" if "referencia" in cmd else "text"
+        return {"operation": "criar_quadro" if "quadro" in cmd else "criar_campo", "data": data | {"type": kind}}
+    if extra := assistant_local.registration(text, title):
+        return extra
     if "evento" in cmd or "reuniao" in cmd:
         found = re.search(r"\b\d{2}/\d{2}/\d{4}\b", text)
         return {"operation": "criar_evento", "data": {"title": title, "due": found[0] if found else "", "product": ""}}
@@ -119,8 +124,11 @@ def product_id(con, value, scope):
 
 
 def registered_process(con, number, scope):
+    if not number:
+        raise ValueError("Informe o número do processo.")
     matches = [dict(row) for row in con.execute("""SELECT pr.* FROM processes pr WHERE pr.process_number = ?
-                  AND NOT EXISTS (SELECT 1 FROM removed_records r WHERE r.entity = 'products' AND r.record_id = pr.product_id)""", (number,))
+                  AND NOT EXISTS (SELECT 1 FROM removed_records r WHERE (r.entity = 'products' AND r.record_id = pr.product_id)
+                  OR (r.entity = 'processes' AND r.record_id = pr.id))""", (number,))
                if scope is None or row["product_id"] in scope]
     if len(matches) != 1:
         raise ValueError("Informe o número de um processo autorizado e identificado de forma inequívoca.")
@@ -163,12 +171,13 @@ def ask(actor, conversation, command, source="", external=None):
         proposal_id = None
         if operation in OPERATIONS:
             label, module, labels = OPERATIONS[operation]
-            if not actor.can_edit or (module == "settings" or module in ("manufacturers", "products")) and not actor.can_admin:
+            if not actor.can_edit or module in ADMIN_MODULES and not actor.can_admin:
                 message = "Seu perfil não pode executar essa operação."
             else:
-                data = {key: arguments.get(key, "") for key in labels}
+                supplied = assistant_local.labeled(command, labels) if external is None else {}
+                data = {key: supplied.get(key, arguments.get(key, "")) for key in labels}
                 target = module_name(data.get("module", "")) if module == "settings" else module
-                layout = forms.load_from(con, target) if target else None
+                layout = forms.load_from(con, target) if target in forms.MODULES else None
                 if layout and module != "settings":
                     aliases = {item["id"]: item["title"] for item in layout.items if item["active"] and item["kind"] in
                                {"text", "long", "link", "number", "date", "boolean", "choice", "multi"}}
@@ -214,11 +223,19 @@ def apply_form(con, actor, operation, data, baseline):
             raise ValueError("Informe o título atual de um critério personalizado ativo.")
         matches[0]["title"] = data["title"]
     else:
-        kind = "group" if operation == "criar_quadro" else data.get("type", "text")
-        if kind not in {"group", "text", "long", "number", "date", "boolean", "link"}:
-            raise ValueError("Use texto, texto longo, número, data, sim ou não ou link.")
+        types = forms.TYPES | forms.LAYOUTS
+        raw_kind = data.get("type", "") or "text"
+        kind = "group" if operation == "criar_quadro" else next((key for key, label in types.items()
+            if anvisa.normalized(raw_kind) in {key, anvisa.normalized(label)}), "")
+        if kind not in types:
+            raise ValueError("Escolha um tipo de critério disponível.")
+        raw_target = anvisa.normalized(data.get("target", ""))
+        target = next((key for key, spec in forms.REFERENCES.items()
+                       if raw_target in {anvisa.normalized(key), anvisa.normalized(spec[0])}), "")
         items.append({"id": f"c_{uuid4().hex[:8]}", "title": data["title"], "kind": kind, "active": True,
-                      "width": 50, "required": False, "options": [], "default": None, "formula": "", "target": ""})
+                      "width": 100 if kind == "table" else 50, "required": False,
+                      "options": [value.strip() for value in data.get("options", "").split("|") if value.strip()],
+                      "default": None, "formula": data.get("formula", ""), "target": target})
     forms.publish(module, items, titles, schema.revision, actor, connection=con)
     return "?pagina=configuracoes&settings_tabs=Formul%C3%A1rios+personalizados"
 
@@ -226,8 +243,8 @@ def apply_form(con, actor, operation, data, baseline):
 def apply_record(con, actor, operation, module, data, baseline):
     scope = user_scope(con, actor)
     custom = data.get("custom", {})
-    layout = forms.load_from(con, module)
-    if layout.revision != baseline.get("revision"):
+    layout = forms.load_from(con, module) if module in forms.MODULES else None
+    if layout and layout.revision != baseline.get("revision"):
         raise ValueError("A estrutura do formulário foi modificada. Gere uma nova proposta.")
     if operation == "criar_fabricante":
         duplicate = con.execute("""SELECT 1 FROM manufacturers WHERE lower(name) = lower(?) AND lower(country) = lower(?)""",
@@ -253,14 +270,20 @@ def apply_record(con, actor, operation, module, data, baseline):
         route = {"pagina": "produtos", "product_tabs": "Produtos"}
     elif operation == "criar_projeto":
         record = dict(product_id=product_id(con, data["product"], scope), name=data["name"], objective=data["objective"],
-                      status="Em planejamento", owner=actor.name, started="", deadline="")
+                      status=assistant_local.checked_status(data.get("status", ""), assistant_local.PROJECT_STATUS), owner=actor.name,
+                      started=assistant_local.checked_date(data.get("started", ""), "início"),
+                      deadline=assistant_local.checked_date(data.get("due", ""), "prazo"))
         ui.required(record, ("name",))
+        ui.ordered_dates(record, "started", "deadline", "O prazo não pode anteceder a data de início.")
         route = {"pagina": "projetos", "produto": record["product_id"]}
     elif operation == "criar_evento":
         ident = product_id(con, data["product"], scope) if data["product"] or scope is not None else None
-        record = dict(product_id=ident, title=data["title"], due=anvisa.date_format(data["due"]), owner=actor.name, notes="")
+        record = dict(product_id=ident, title=data["title"], due=assistant_local.checked_date(data["due"], "prazo"), owner=actor.name, notes="")
         ui.required(record, ("title", "due"))
         route = {"pagina": "prazos", "deadline_tabs": "Calendário", "dia": record["due"]}
+    elif operation in assistant_local.EXTRA:
+        record, route = assistant_local.build(con, actor, operation, data, lambda code: product_id(con, code, scope),
+                                             lambda number: registered_process(con, number, scope))
     else:
         previous = baseline.get("previous")
         if not previous or previous["process_number"] != data["process"] or data["status"] not in PROCESS_STATUS:
@@ -271,7 +294,8 @@ def apply_record(con, actor, operation, module, data, baseline):
         ident = db.save_into(con, module, update, current["id"], expected=expected)
         return "?" + urlencode({"pagina": "processos", "processo": ident})
     ident = db.save_into(con, module, record)
-    forms.save_values(con, module, ident, forms.Submission(layout.revision, 0, custom, scope))
+    if layout:
+        forms.save_values(con, module, ident, forms.Submission(layout.revision, 0, custom, scope))
     if module == "products":
         route["produto"] = ident
     if module == "manufacturers":
@@ -293,8 +317,8 @@ def decide(actor, proposal_id, accept, edits=None):
             if not actor.can_edit:
                 raise ValueError("Seu perfil não pode confirmar alterações.")
             _, module, labels = OPERATIONS[operation]
-            if module in ("settings", "manufacturers", "products") and not actor.can_admin:
-                raise ValueError("Esta alteração requer administração.")
+            if module in ADMIN_MODULES:
+                auth.validate_admin(con, actor)
             initial = json.loads(row["data_json"])
             data = initial | {key: value for key, value in (edits or {}).items() if key in labels or key == "custom"}
             baseline = json.loads(row["baseline_json"])

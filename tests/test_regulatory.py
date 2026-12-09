@@ -251,7 +251,8 @@ class LocalTests(unittest.TestCase):
             self.assertIsNone(auth.authenticate("adm_demo", "wrong secret"))
         self.assertIsNone(auth.authenticate("adm_demo", "senha de teste 42"))
 
-    def test_ai_disabled_and_confirmed_use_restricts_quota(self):
+    @patch("regulatory.budget.inference_allowed", return_value=True)
+    def test_ai_disabled_and_confirmed_use_restricts_quota(self, allowed):
         with self.assertRaises(ai.AIError):
             ai.run("Dados fictícios", [], consent=True, synthetic=True, purpose="Teste")
         ai.save_configuration(ai.Config(enabled=True, daily=1), "chave-de-teste-do-provedor")
