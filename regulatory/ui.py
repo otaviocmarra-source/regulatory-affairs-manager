@@ -65,8 +65,15 @@ def h(value):
     return escape(str(value), quote=True)
 
 
+ICON_GLYPHS = {
+    "account_balance": "&#xe84f;", "arrow_forward": "&#xe5c8;", "calendar_month": "&#xebcc;",
+    "event_upcoming": "&#xf238;", "grid_view": "&#xe9b0;", "health_and_safety": "&#xe1d5;",
+    "inventory_2": "&#xe1a1;", "logout": "&#xe9ba;", "policy": "&#xea17;",
+}
+
+
 def icon(name):
-    return f'<span aria-hidden="true" class="ram-icon">{name}</span>'
+    return f'<span aria-hidden="true" class="ram-icon" data-glyph="{ICON_GLYPHS[name]}"></span>'
 
 
 def render_html(markup):
@@ -84,7 +91,7 @@ def navigation():
     with st.sidebar:
         render_html(
             f'<div class="ram-brand"><div class="ram-brand-mark">{icon("health_and_safety")}</div>'
-            '<div><b>Regulatory Affairs<br>Manager</b><small>Dispositivos médicos · Brasil</small></div></div>'
+            '<div><b class="notranslate" translate="no">Regulatory Affairs<br>Manager</b><small>Dispositivos médicos · Brasil</small></div></div>'
         )
         for section, entries in GROUPS:
             render_html(f'<p class="ram-nav-label">{h(section)}</p>')
@@ -137,7 +144,44 @@ def product_picker(key, label="Produto"):
         st.info("Cadastre um fabricante e um produto para começar.")
         st.button("Abrir cadastros", key=f"{key}_go", on_click=navigate, args=("produtos",))
         return None
-    return record_picker(label, records, lambda r: f'{r["code"]} · {r["name"]}', key)
+    mapping = {row["id"]: row for row in records}
+    ids = list(mapping)
+    choice = st.query_params.get("produto", "")
+    index = next((i for i, ident in enumerate(ids) if str(ident) == choice), 0)
+    if key in st.session_state and st.session_state[key] != ids[index]:
+        st.session_state[key] = ids[index]
+
+    def store_product():
+        st.query_params["produto"] = str(st.session_state[key])
+
+    ident = st.selectbox(
+        label, ids, index=index, key=key, on_change=store_product,
+        format_func=lambda value: f'{mapping[value]["code"]} · {mapping[value]["name"]}',
+    )
+    return mapping[ident]
+
+
+def tab_group(labels, *, key, default=None):
+    initial = f"initial_{key}"
+    if initial not in st.session_state:
+        selected = st.query_params.get(key)
+        st.session_state[initial] = selected if selected in labels else default
+
+    def remember_tab():
+        st.query_params[key] = st.session_state[key]
+
+    return st.tabs(labels, key=key, default=st.session_state[initial], on_change=remember_tab)
+
+
+def draft_text(label, key, value="", *, multiline=True, **kwargs):
+    saved = f"draft_{key}"
+    widget = f"_{saved}"
+
+    def store_draft():
+        st.session_state[saved] = st.session_state[widget]
+
+    editor = st.text_area if multiline else st.text_input
+    return editor(label, value=st.session_state.get(saved, value), key=widget, on_change=store_draft, **kwargs)
 
 
 def edit_picker(records, formatter, key, create="Novo cadastro"):
@@ -263,14 +307,21 @@ def link(route, text, css="ram-textlink"):
     return f'<a class="{css}" href="?pagina={route}" target="_self">{h(text)}{icon("arrow_forward")}</a>'
 
 
-def dashboard():
-    top, actions = st.columns([3.1, 1.07], vertical_alignment="center")
-    with top:
-        heading("Painel regulatório", "Acompanhe a regularização dos dispositivos médicos no Brasil.")
-    with actions:
-        st.button("Adicionar documento", type="primary", icon=":material/upload_file:", width="stretch",
-                  on_click=navigate, args=("documentos",))
+def dashboard(can_edit=True):
     products = product_list()
+    description = "Acompanhe a regularização dos dispositivos médicos no Brasil."
+    if can_edit:
+        top, actions = st.columns([3.1, 1.07], vertical_alignment="center")
+        with top:
+            heading("Painel regulatório", description)
+        with actions, st.container(key="dashboard_action"):
+            label, route, symbol = (
+                ("Adicionar documento", "documentos", "upload_file") if products
+                else ("Abrir cadastros", "produtos", "inventory_2")
+            )
+            st.button(label, type="primary", icon=f":material/{symbol}:", on_click=navigate, args=(route,))
+    else:
+        heading("Painel regulatório", description)
     counts = {
         row["status"]: row["total"] for row in scoped(
             "SELECT status, COUNT(*) AS total FROM processes", "product_id", suffix="GROUP BY status")
@@ -314,13 +365,15 @@ def dashboard():
         ("Em exigência", "#e2a64f"), ("Deferido", "#29a38d"),
         ("Indeferido", "#db8484"), ("Arquivado", "#8f99a4"),
     )
-    maximum = max(1, *counts.values())
+    maximum = max(1, max(counts.values(), default=0))
     bars = "".join(
         f'<div class="ram-bar-row"><span>{h(name)}</span><div class="ram-bar-track">'
         f'<div class="ram-bar-fill" style="width:{counts.get(name, 0) * 100 / maximum:.2f}%;background:{color}"></div>'
         f'</div><b>{counts.get(name, 0)}</b></div>'
         for index, (name, color) in enumerate(chart_items) if index < 5 or counts.get(name)
     )
+    if not counts:
+        bars = '<p class="ram-empty">Nenhum processo cadastrado.</p>'
     agenda_rows = []
     for entry in agenda[:4]:
         state = due_state(entry["due"])
@@ -339,7 +392,14 @@ def dashboard():
         '<p class="ram-panel-sub">Vencidos e próximos 30 dias</p></div>'
         f'{link("prazos", "Ver agenda")}</div>{agenda_markup}</div></section>'
     )
-    if products:
+    if not products:
+        detail = ("Cadastre um fabricante e um produto para começar." if can_edit
+                  else "Os produtos liberados para o seu perfil aparecerão aqui.")
+        render_html(
+            '<section class="ram-panel"><h3>Portfólio regulatório</h3>'
+            f'<p class="ram-empty">{h(detail)}</p></section>'
+        )
+    else:
         portfolio = "".join(
             f'<tr><td>{h(row["name"])}</td><td>{h(row["code"])}</td><td>Classe {h(row["risk_class"])}</td>'
             f'<td><span class="ram-tag {"green" if row["status"] == "Registrado" else ""}">{h(row["status"])}</span></td>'

@@ -14,7 +14,7 @@ def filtered_points():
 def download_results(points, title="Relatório técnico-regulatório"):
     if not points:
         return
-    kind = st.selectbox("Formato do relatório", list(FORMATS), key="review_export_format")
+    kind = st.selectbox("Formato do relatório", list(FORMATS), key="formato_revisao", bind="query-params")
     ext, mime, generator = FORMATS[kind]
     if st.button("Gerar relatório"):
         groups = {"Apontamentos": (review.POINT_COLUMNS, [review.report_row(row) for row in points])}
@@ -24,14 +24,16 @@ def download_results(points, title="Relatório técnico-regulatório"):
 
 def page(can_run, can_review, user):
     ui.heading("Revisão técnico-regulatória", "Analise versões, rastreie as evidências e registre o parecer de resolução.")
-    run_tab, review_tab = st.tabs(["Nova análise", "Histórico e apontamentos"], key="review_tabs", on_change="rerun")
-    with run_tab:
-        if can_run:
-            new_analysis(user)
-        else:
-            st.info("A execução de análises requer permissão de edição ou revisão.")
-    with review_tab:
-        history(can_review, user)
+    run_tab, review_tab = ui.tab_group(["Nova análise", "Histórico e apontamentos"], key="review_tabs")
+    if run_tab.open:
+        with run_tab:
+            if can_run:
+                new_analysis(user)
+            else:
+                st.info("A execução de análises requer permissão de edição ou revisão.")
+    if review_tab.open:
+        with review_tab:
+            history(can_review, user)
 
 
 def new_analysis(user):
@@ -57,7 +59,7 @@ def new_analysis(user):
         prior = None
     selected = st.multiselect("Versões documentais", versions, format_func=lambda key: ui.version_label(versions[key]),
                               max_selections=12, key=f"review_selection_{ident}")
-    instruction = st.text_area("Instruções adicionais", max_chars=2200,
+    instruction = ui.draft_text("Instruções adicionais", f"revisao_{ident}", max_chars=2200,
                                placeholder="Indique o modelo, os pontos prioritários ou o termo a pesquisar.").strip()
     engines = ["Revisão local"] + (["Google Gemini · dados fictícios"] if ai.allowed() else [])
     simulation = "IA simulada · treinamento"
@@ -139,9 +141,9 @@ def history(can_review, user):
     filters = st.columns(3)
     products = filters[0].multiselect("Produto", sorted({row["product"] for row in all_points}))
     makers = filters[1].multiselect("Fabricante", sorted({row["manufacturer"] for row in all_points}))
-    qualities = filters[2].multiselect("Criticidade", review.CATEGORIES)
+    qualities = filters[2].multiselect("Criticidade", review.CATEGORIES, key="criticidade", bind="query-params")
     bottom = st.columns(2)
-    states = bottom[0].multiselect("Situação", review.STATES)
+    states = bottom[0].multiselect("Situação", review.STATES, key="situacao_revisao", bind="query-params")
     values = {source["document_id"]: source["title"] for row in all_points for source in json.loads(row["sources"])}
     docs = bottom[1].multiselect("Documento de origem", values, format_func=lambda ident: f"{values[ident]} · DOC-{ident:04d}")
     visible = []

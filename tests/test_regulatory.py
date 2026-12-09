@@ -1,8 +1,10 @@
+import asyncio
 import json
 import os
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from http.cookies import SimpleCookie
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
@@ -17,8 +19,10 @@ from psycopg import sql
 from pypdf import PdfReader
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
+from starlette.requests import Request
+from streamlit.testing.v1 import AppTest
 
-from regulatory import ai, auth, communications, db, documents, lifecycle, ocr, review, ui
+from regulatory import ai, auth, communications, db, documents, lifecycle, ocr, review, session_routes, ui
 from regulatory.comparison import LocalComparison, Source
 from regulatory.export import pdf, sheets, word
 from regulatory.reports_ui import report_groups
@@ -84,19 +88,72 @@ class LocalTests(unittest.TestCase):
         staff = auth.authenticate("staff_demo", "outra senha teste")
         self.assertTrue(staff.can_edit)
         self.assertFalse(staff.can_review)
-        ticket = auth.begin_session(staff)
-        self.assertIsNotNone(auth.resolve_session(ticket))
-        self.assertIsNone(auth.resolve_session(ticket, now=ticket["last"] + 1801))
+        started = 1_900_000_000
+        ticket = auth.begin_session(staff, now=started)
+        self.assertIsNotNone(auth.resolve_session(ticket, now=started))
+        self.assertIsNone(auth.resolve_session(ticket, now=started + auth.IDLE_LIMIT))
         with self.assertRaises(ValueError):
             auth.add_account(staff, "another", "Outro", "outra senha teste", "Administrador")
         auth.update_account(user, staff_id, "Consulta", True, [2])
-        self.assertIsNone(auth.resolve_session(ticket))
+        self.assertIsNone(auth.resolve_session(ticket, now=started))
         ui.set_scope(auth.product_grants(staff_id))
         self.assertEqual([r["id"] for r in ui.product_list()], [2])
         exports = report_groups(["Produtos", "Processos", "Comparação documental", "CBPF"], None)
         self.assertEqual(len(exports["Produtos"][1]), 1)
         self.assertEqual(len(exports["Comparação documental"][1]), 0)
         self.assertEqual(len(exports["CBPF"][1]), 1)
+
+    def test_dashboard_renders_for_new_database_and_empty_user_scope(self):
+        checks = (
+            "from regulatory import ui; ui.set_scope([]); ui.dashboard()",
+            "from regulatory import ui; ui.dashboard()",
+        )
+        with tempfile.TemporaryDirectory() as empty:
+            for index, script in enumerate(checks):
+                with self.subTest(script=script), patch.dict(os.environ, {"RAM_DB_PATH": str(Path(empty) / str(index))}):
+                    db.initialize(demo=index == 0)
+                    result = AppTest.from_string(script).run()
+                    self.assertFalse(result.exception)
+                    panels = [item.proto.body for item in result.get("html")]
+                    self.assertTrue(any("Nenhum processo cadastrado" in panel and "Agenda regulatória" in panel
+                                        for panel in panels))
+
+    def test_browser_session_sets_secure_cookie_and_revokes_it_at_logout(self):
+        auth.bootstrap("ficticio-teste-" * 3, "adm_demo", "Admin fictícia", "senha de teste 42")
+
+        def post(handler, *, origin="https://ram.test", fields=None, cookie=""):
+            body = urlencode(fields or {}).encode()
+            headers = [
+                (b"host", b"ram.test"), (b"origin", origin.encode()),
+                (b"content-type", b"application/x-www-form-urlencoded"),
+                (b"cookie", cookie.encode()),
+            ]
+
+            async def receive():
+                return {"type": "http.request", "body": body, "more_body": False}
+
+            request = Request({"type": "http", "method": "POST", "scheme": "https", "path": "/api/session",
+                               "headers": headers}, receive)
+            return asyncio.run(handler(request))
+
+        form = {"usuario": "adm_demo", "senha": "senha de teste 42", "pagina": "documentos"}
+        with patch.dict(os.environ, {"RAM_REQUIRE_AUTH": "1"}):
+            self.assertEqual(post(session_routes.login, origin="https://sitio.test", fields=form).status_code, 403)
+            response = post(session_routes.login, fields=form)
+            self.assertEqual(response.status_code, 303)
+            self.assertEqual(response.headers["location"], "/?pagina=documentos")
+            cookie = SimpleCookie(response.headers["set-cookie"])[auth.session_cookie_name()]
+            self.assertTrue(cookie["httponly"])
+            self.assertTrue(cookie["secure"])
+            self.assertEqual(cookie["samesite"], "lax")
+            self.assertEqual(auth.resolve_session(cookie.value).username, "adm_demo")
+            self.assertNotEqual(db.rows("SELECT token_hash FROM browser_sessions")[0]["token_hash"], cookie.value)
+
+            raw_cookie = f"{cookie.key}={cookie.value}"
+            self.assertEqual(post(session_routes.logout, origin="https://sitio.test", cookie=raw_cookie).status_code, 403)
+            self.assertIsNotNone(auth.resolve_session(cookie.value))
+            self.assertEqual(post(session_routes.logout, cookie=raw_cookie).status_code, 303)
+            self.assertIsNone(auth.resolve_session(cookie.value))
 
     def test_invitation_is_scoped_single_use_and_revocable(self):
         auth.bootstrap("ficticio-teste-" * 3, "adm_demo", "Admin fictícia", "senha de teste 42")

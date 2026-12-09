@@ -4,7 +4,7 @@ Sistema em português para organizar processos regulatórios de dispositivos mé
 
 ## Usar no navegador
 
-O ambiente de demonstração no Codex usa SQLite e fica disponível enquanto a prévia estiver ativa. A implantação compartilhada começa vazia e usa Render, PostgreSQL no Neon e contas individuais. O administrador registra a autorização da empresa antes do upload de documentos reais. Cada usuário recebe um perfil e acesso aos produtos atribuídos pelo administrador.
+O ambiente de demonstração no Codex usa SQLite e fica disponível enquanto a prévia estiver ativa. A implantação compartilhada começa vazia e usa Render, PostgreSQL no Neon e contas individuais. O administrador registra a autorização da empresa antes do upload de documentos reais. Cada usuário recebe um perfil e acesso aos produtos atribuídos pelo administrador. A sessão é preservada ao atualizar a página. Selecione **Manter conectado** em um navegador de confiança para reabrir o aplicativo durante a validade da sessão. A sessão expira após 30 minutos de inatividade ou 8 horas de duração.
 
 | Perfil | Acesso |
 | --- | --- |

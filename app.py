@@ -1,88 +1,21 @@
 import logging
 
-import psycopg
 import streamlit as st
+from starlette.routing import Route
 
-from regulatory import accounts_ui, ai, auth, communications_ui, db, documents_ui
-from regulatory import lifecycle_ui, projects_ui, records_ui, review_ui, training_ui, ui
+from regulatory import session_routes
 
-st.set_page_config(page_title="Regulatory Affairs Manager", page_icon="⚕️",
-                   layout="wide", initial_sidebar_state="expanded")
-ui.render_html(f"<style>{ui.STYLE}</style>")
-
-
-@st.cache_resource
-def initialize():
-    db.initialize()
+def show_script_error(error):
+    logging.getLogger(__name__).error("Falha ao executar o aplicativo", exc_info=error)
+    st.error("Não foi possível concluir esta operação. Volte ao painel e tente novamente.")
     return True
 
 
-if not auth.cloud_configured():
-    st.error("O aplicativo aguarda a configuração do banco compartilhado com conexão criptografada.")
-    st.stop()
-try:
-    initialize()
-    if auth.production_mode() and db.rows("SELECT value FROM settings WHERE key = 'initialized'")[0]["value"].startswith("demo"):
-        st.error("A produção precisa de um banco separado dos dados de demonstração.")
-        st.stop()
-except psycopg.Error as error:
-    logging.getLogger(__name__).error("Falha ao iniciar o banco PostgreSQL. SQLSTATE %s", error.sqlstate)
-    st.error("O banco compartilhado está temporariamente indisponível.")
-    st.stop()
-
-user = accounts_ui.sign_in() if auth.enabled() else None
-ui.set_scope(None if user is None or user.can_admin else auth.product_grants(user.id))
-can_edit = user is None or user.can_edit
-can_review = user is None or user.can_review
-admin = user is None or user.can_admin
-name = user.name if user else ""
-route = ui.navigation()
-if user:
-    accounts_ui.sidebar(user)
-else:
-    with st.sidebar:
-        st.button("Administração de dados", icon=":material/database:", width="stretch", on_click=ui.navigate, args=("dados",))
-        st.button("Configurar IA", icon=":material/smart_toy:", width="stretch", on_click=ui.navigate, args=("ia",))
-notice = st.session_state.pop("ram_flash", "")
-if notice:
-    st.success(notice)
-
-if route == "painel":
-    ui.dashboard()
-elif route == "produtos":
-    records_ui.products(can_edit, admin, name)
-elif route == "processos":
-    records_ui.processes(can_edit)
-elif route == "projetos":
-    projects_ui.page(can_edit)
-elif route == "prazos":
-    records_ui.requirements(can_edit)
-elif route == "documentos":
-    documents_ui.documents(can_edit, name)
-elif route == "dossies":
-    documents_ui.dossiers(can_edit, can_review, name)
-elif route == "comparacao":
-    documents_ui.comparison(can_edit or can_review, can_review, name)
-elif route == "revisao":
-    review_ui.page(can_edit or can_review, can_review, user)
-elif route == "comunicacao":
-    communications_ui.page(can_edit, can_review, user)
-elif route == "dados" and admin:
-    lifecycle_ui.administration(user)
-elif route == "ia" and admin:
-    ai.administration()
-elif route == "rotulagem":
-    records_ui.labels(can_edit, can_review, name)
-elif route == "cbpf":
-    records_ui.certificates(admin)
-elif route == "legislacao":
-    records_ui.laws(admin)
-elif route == "conta" and user:
-    accounts_ui.account(user)
-elif route == "acessos" and user:
-    accounts_ui.administration(user)
-elif route == "ajuda":
-    training_ui.page(user)
-elif route == "relatorios":
-    from regulatory import reports_ui
-    reports_ui.page()
+app = st.App(
+    "regulatory/dashboard_app.py",
+    on_script_error=show_script_error,
+    routes=[
+        Route("/api/session/login", session_routes.login, methods=["POST"]),
+        Route("/api/session/logout", session_routes.logout, methods=["POST"]),
+    ],
+)

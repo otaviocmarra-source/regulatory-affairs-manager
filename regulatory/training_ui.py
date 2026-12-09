@@ -155,7 +155,7 @@ def page(user):
     role = user.role if user else "Administrador"
     admin = user is None or user.can_admin
     labels = ["Vídeos", "Manual"] + (["Gerenciar vídeos"] if admin else [])
-    tabs = st.tabs(labels, key="training_tabs", on_change="rerun")
+    tabs = ui.tab_group(labels, key="training_tabs")
     with tabs[0]:
         visible = {item["slug"]: item for item in items if not item["hidden"] and role in item["roles"]}
         if visible:

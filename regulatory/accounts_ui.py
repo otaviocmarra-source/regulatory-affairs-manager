@@ -1,5 +1,4 @@
 import os
-import time
 
 import streamlit as st
 
@@ -7,11 +6,9 @@ from regulatory import auth, db, ui
 
 
 def sign_in():
-    user = auth.resolve_session(st.session_state.get("ram_auth"))
+    user = auth.resolve_session(st.context.cookies.get(auth.session_cookie_name()))
     if user:
-        st.session_state["ram_auth"]["last"] = time.time()
         return user
-    st.session_state.pop("ram_auth", None)
     _, center, _ = st.columns([1, 1.5, 1])
     with center:
         ui.heading("Regulatory Affairs Manager", "Acesso à área regulatória de dispositivos médicos.")
@@ -47,35 +44,35 @@ def sign_in():
             if option == "Recuperar senha":
                 recovery_form()
                 st.stop()
-            with st.form("sign_in", clear_on_submit=True):
-                username = st.text_input("Usuário ou e-mail", max_chars=100)
-                password = st.text_input("Senha", type="password", max_chars=128)
-                if st.form_submit_button("Entrar", type="primary", width="stretch"):
-                    account = auth.authenticate(username, password)
-                    if not account:
-                        st.error("Acesso indisponível. Confira as credenciais ou aguarde antes de tentar novamente.")
-                    else:
-                        st.session_state["ram_auth"] = auth.begin_session(account)
-                        st.rerun()
+            if st.query_params.get("acesso") == "recusado":
+                st.error("Acesso indisponível. Confira as credenciais ou aguarde antes de tentar novamente.")
+            page = ui.h(st.query_params.get("pagina", ""))
+            ui.render_html(
+                '<form class="ram-sign-in" method="post" action="/api/session/login">'
+                f'<input type="hidden" name="pagina" value="{page}">'
+                '<label for="ram-login-user">Usuário ou e-mail</label>'
+                '<input id="ram-login-user" name="usuario" autocomplete="username" maxlength="100" required>'
+                '<label for="ram-login-password">Senha</label>'
+                '<input id="ram-login-password" name="senha" type="password" '
+                'autocomplete="current-password" maxlength="128" required>'
+                '<label class="ram-remember"><input name="manter" type="checkbox" value="1"> Manter conectado</label>'
+                '<button type="submit">Entrar</button></form>'
+            )
     st.stop()
-
-
-def sign_out():
-    st.session_state.clear()
-    st.rerun()
 
 
 def sidebar(user):
     with st.sidebar:
-        ui.render_html(f'<div class="ram-sidebar-footer"><b>{ui.h(user.name)}</b><br>{ui.h(user.role)}</div>')
+        ui.render_html(f'<div class="ram-sidebar-footer ram-sidebar-user"><b>{ui.h(user.name)}</b>'
+                       f'<br>{ui.h(user.role)}</div>')
         st.button("Minha conta", icon=":material/person:", width="stretch", on_click=ui.navigate, args=("conta",))
         if user.can_admin:
             st.button("Administração de dados", icon=":material/database:", width="stretch", on_click=ui.navigate, args=("dados",))
             st.button("Configurar IA", icon=":material/smart_toy:", width="stretch", on_click=ui.navigate, args=("ia",))
             st.button("Gerenciar acessos", icon=":material/admin_panel_settings:", width="stretch",
                       on_click=ui.navigate, args=("acessos",))
-        if st.button("Sair", icon=":material/logout:", width="stretch"):
-            sign_out()
+        ui.render_html('<form class="ram-sign-out" method="post" action="/api/session/logout">'
+                       f'<button type="submit">{ui.icon("logout")} Sair</button></form>')
 
 
 def account(user):
@@ -104,9 +101,9 @@ def administration(user):
     ui.heading("Gerenciar acessos", "Cadastre contas individuais, atribua perfis e autorize o acesso por produto.")
     accounts = db.rows("SELECT id, username, display_name, role, active FROM accounts ORDER BY username")
     ui.table(accounts, {"username": "Usuário", "display_name": "Nome", "role": "Perfil", "active": "Conta ativa"})
-    create, edit, invite, audit = st.tabs(
+    create, edit, invite, audit = ui.tab_group(
         ["Criar conta", "Permissões e credenciais", "Convidar colaboradores", "Histórico de contas"],
-        key="accounts_tabs", on_change="rerun",
+        key="accounts_tabs",
     )
     with create:
         with st.form("create_account", clear_on_submit=True):

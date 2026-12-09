@@ -27,7 +27,8 @@ def documents(can_edit, account_name):
                 synthetic_batch = st.checkbox("Somente arquivos fictícios para testes")
                 submit_batch = st.form_submit_button("Salvar lote", type="primary")
             if submit_batch:
-                save_batch(product["id"], batch_kind, batch_revision, uploads, synthetic_batch)
+                with st.spinner("Lendo e salvando arquivos…"):
+                    save_batch(product["id"], batch_kind, batch_revision, uploads, synthetic_batch)
         with st.expander("Adicionar documento ou nova versão", expanded=not available):
             catalog = {r["document_id"]: r for r in available if r["latest"]}
             ident = st.selectbox("Documento", [None, *catalog], key=f'docs_catalog_{product["id"]}',
@@ -51,11 +52,12 @@ def documents(can_edit, account_name):
                     filename = Path(upload.name.replace("\\", "/")).name[:255]
                     try:
                         lifecycle.validate_upload(synthetic)
-                        content = upload.getvalue()
-                        extraction = extract(filename, content)
-                        with db.connect() as con:
-                            db.lock_write(con, f'document:{product["id"]}')
-                            db.store_version(con, product["id"], kind, title, revision, filename, content, extraction, ident, synthetic=synthetic)
+                        with st.spinner("Lendo e salvando documento…"):
+                            content = upload.getvalue()
+                            extraction = extract(filename, content)
+                            with db.connect() as con:
+                                db.lock_write(con, f'document:{product["id"]}')
+                                db.store_version(con, product["id"], kind, title, revision, filename, content, extraction, ident, synthetic=synthetic)
                     except ValueError as exc:
                         st.error(str(exc))
                     except db.INTEGRITY_ERRORS:
@@ -63,7 +65,7 @@ def documents(can_edit, account_name):
                     else:
                         ui.flash("Documento salvo. " + extraction.notice if extraction.notice else "Documento salvo.")
     types = sorted({r["kind"] for r in available})
-    filter_type = st.selectbox("Filtrar por tipo", ["Todos", *types], key="doc_filter")
+    filter_type = st.selectbox("Filtrar por tipo", ["Todos", *types], key="tipo_documento", bind="query-params")
     visible = [r for r in available if filter_type == "Todos" or r["kind"] == filter_type]
     ui.table([r | {"uploaded": ui.friendly_date(r["uploaded_at"]), "state": "Mais recente" if r["latest"] else "Histórica"}
               for r in visible],
@@ -150,7 +152,7 @@ def dossiers(can_edit, can_review, account_name):
     chapter_id = chapter["id"]
     if chapter["notes"]:
         st.text(chapter["notes"])
-    checklist_tab, annex_tab, settings_tab = st.tabs(["Checklist", "Anexos", "Configuração"], key="dossier_tabs", on_change="rerun")
+    checklist_tab, annex_tab, settings_tab = ui.tab_group(["Checklist", "Anexos", "Configuração"], key="dossier_tabs")
     current_items = [r for r in items if r["chapter_id"] == chapter_id]
     with checklist_tab:
         ui.table(current_items, {"title": "Item", "reference": "Referência", "status": "Status", "reviewer": "Revisor", "notes": "Parecer"})
@@ -181,9 +183,11 @@ def dossiers(can_edit, can_review, account_name):
                     ui.flash("Anexo vinculado ao capítulo.")
             if annexes:
                 selected = ui.record_picker("Versão para desvincular", annexes, ui.version_label, f"annex_remove_{chapter_id}")
-                if st.button("Desvincular versão", key=f"detach_btn_{chapter_id}"):
-                    db.detach_annex(chapter_id, selected["id"])
-                    ui.flash("Vínculo removido.")
+                with st.popover("Desvincular versão"):
+                    st.caption("Confirme a remoção do vínculo entre a versão selecionada e este capítulo.")
+                    if st.button("Confirmar desvinculação", key=f"detach_btn_{chapter_id}"):
+                        db.detach_annex(chapter_id, selected["id"])
+                        ui.flash("Vínculo removido.")
     with settings_tab:
         if not can_edit:
             st.caption("A configuração de capítulos e itens requer permissão de edição.")
@@ -216,7 +220,7 @@ def comparison(can_run, can_review, account_name):
     if not product:
         return
     product_id = product["id"]
-    compare_tab, review_tab = st.tabs(["Nova comparação", "Divergências registradas"], key="comparison_tabs", on_change="rerun")
+    compare_tab, review_tab = ui.tab_group(["Nova comparação", "Divergências registradas"], key="comparison_tabs")
     with compare_tab:
         st.caption("A comparação local busca campos rotulados nos textos extraídos. Use as versões da mesma variante. "
                    "Campos ausentes, ambíguos, digitalizados ou em texto livre precisam de conferência manual.")
@@ -254,7 +258,8 @@ def comparison(can_run, can_review, account_name):
                          {"field": "Campo", "coverage": "Versões com valor reconhecido"})
     with review_tab:
         findings = db.rows(db.FINDINGS_QUERY + " WHERE f.product_id = ? ORDER BY f.id DESC", (product_id,))
-        status_filter = st.selectbox("Filtrar situação", ["Todas", "A revisar", "Confirmada", "Descartada", "Tratada"])
+        status_filter = st.selectbox("Filtrar situação", ["Todas", "A revisar", "Confirmada", "Descartada", "Tratada"],
+                                     key="situacao_comparacao", bind="query-params")
         visible = [r for r in findings if status_filter == "Todas" or r["status"] == status_filter]
         ui.table(visible, {"field": "Campo", "severity": "Criticidade inicial", "status": "Status", "kind_a": "Fonte A",
                            "kind_b": "Fonte B", "reviewer": "Revisor"}, "Nenhuma divergência registrada para este filtro.")

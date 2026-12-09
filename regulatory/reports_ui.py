@@ -68,14 +68,16 @@ def page():
     products = {row["id"]: row["name"] for row in ui.product_list()}
     chosen = st.selectbox("Recorte por produto", [None, *products],
                           format_func=lambda ident: products.get(ident, "Todos os produtos acessíveis"))
-    selections = st.multiselect("Incluir no relatório", REPORTS, default=["Produtos", "Processos", "Exigências"])
-    format = st.selectbox("Formato", list(FORMATS))
+    selections = st.multiselect("Incluir no relatório", REPORTS, default=["Produtos", "Processos", "Exigências"],
+                                key="secoes_relatorio", bind="query-params")
+    format = st.selectbox("Formato", list(FORMATS), key="formato_relatorio", bind="query-params")
     if st.button("Gerar relatório regulatório", type="primary", icon=":material/description:"):
         if not selections:
             st.error("Selecione ao menos uma seção.")
         else:
             ext, mime, generator = FORMATS[format]
-            data = generator("Relatório regulatório", report_groups(selections, chosen))
+            with st.spinner("Preparando o relatório…"):
+                data = generator("Relatório regulatório", report_groups(selections, chosen))
             ui.download(f"Baixar relatório em {format}", data, f"relatorio-regulatorio{ext}", mime)
     installer = os.environ.get("RAM_INSTALLER")
     if installer and Path(installer).is_file():

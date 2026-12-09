@@ -158,20 +158,58 @@ def authenticate(username, password):
     return None
 
 
-def resolve_session(ticket, *, now=None):
-    if not ticket:
-        return None
-    current = time.time() if now is None else now
-    if current - ticket["last"] >= IDLE_LIMIT or current - ticket["issued"] >= SESSION_LIMIT:
-        return None
-    rows = db.rows("SELECT * FROM accounts WHERE id = ? AND active = 1 AND session_version = ?",
-                   (ticket["id"], ticket["version"]))
-    return to_user(rows[0]) if rows else None
+def session_cookie_name():
+    return "__Host-ram_session" if production_mode() else "ram_session"
 
 
-def begin_session(user):
-    now = time.time()
-    return {"id": user.id, "version": user.session_version, "issued": now, "last": now}
+def session_hash(token):
+    if isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
+        return token_digest(token)
+    return None
+
+
+def resolve_session(token, *, now=None):
+    digest = session_hash(token)
+    if not digest:
+        return None
+    current = int(time.time() if now is None else now)
+    with db.connect() as con:
+        account = con.execute(
+            """SELECT a.* FROM accounts a JOIN browser_sessions s ON a.id = s.account_id
+               WHERE s.token_hash = ? AND s.issued > ? AND s.last_seen > ?
+               AND a.active = 1 AND a.session_version = s.account_version""",
+            (digest, current - SESSION_LIMIT, current - IDLE_LIMIT),
+        ).fetchone()
+        if not account:
+            return None
+        con.execute(
+            "UPDATE browser_sessions SET last_seen = ? WHERE token_hash = ? AND last_seen < ?",
+            (current, digest, current),
+        )
+        return to_user(account)
+
+
+def begin_session(user, *, now=None):
+    current = int(time.time() if now is None else now)
+    token = secrets.token_urlsafe(32)
+    with db.connect() as con:
+        con.execute(
+            "DELETE FROM browser_sessions WHERE issued <= ? OR last_seen <= ?",
+            (current - SESSION_LIMIT, current - IDLE_LIMIT),
+        )
+        con.execute(
+            """INSERT INTO browser_sessions(token_hash, account_id, account_version, issued, last_seen)
+               VALUES (?, ?, ?, ?, ?)""",
+            (token_digest(token), user.id, user.session_version, current, current),
+        )
+    return token
+
+
+def end_session(token):
+    digest = session_hash(token)
+    if digest:
+        with db.connect() as con:
+            con.execute("DELETE FROM browser_sessions WHERE token_hash = ?", (digest,))
 
 
 def validate_admin(con, actor):

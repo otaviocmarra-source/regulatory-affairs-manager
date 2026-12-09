@@ -54,11 +54,14 @@ def manufacturers():
 
 def products(can_edit, admin, account_name):
     ui.heading("Produtos e fabricantes", "Mantenha o portfólio de classes III e IV e os dados dos estabelecimentos fabris.")
-    products_tab, manufacturers_tab = st.tabs(["Produtos", "Fabricantes"], key="product_tabs", on_change="rerun")
     makers = manufacturers()
+    products_tab, manufacturers_tab = ui.tab_group(
+        ["Produtos", "Fabricantes"], key="product_tabs",
+        default="Fabricantes" if admin and not makers else "Produtos",
+    )
     with products_tab:
         products = ui.product_list()
-        search = st.text_input("Buscar por produto, código ou fabricante", key="search_products", placeholder="Digite um termo")
+        search = ui.draft_text("Buscar por produto, código ou fabricante", "busca_produtos", multiline=False, placeholder="Digite um termo")
         q = search.strip().casefold()
         filtered = [r for r in products if any(q in r[key].casefold() for key in ("name", "code", "manufacturer"))]
         ui.table(filtered, {"code": "Código", "name": "Produto", "risk_class": "Classe", "category": "Categoria",
@@ -144,7 +147,7 @@ def requirements(can_edit):
            JOIN products p ON p.id = pr.product_id""", "p.id", suffix="ORDER BY r.due, r.id"
     )
     ui.heading("Exigências e prazos", "Gerencie respostas e consulte a agenda de vencimentos regulatórios.")
-    tasks, agenda = st.tabs(["Exigências", "Agenda regulatória"], key="deadline_tabs", on_change="rerun")
+    tasks, agenda = ui.tab_group(["Exigências", "Agenda regulatória"], key="deadline_tabs")
     with tasks:
         for row in records:
             row["due_display"] = ui.friendly_date(row["due"])

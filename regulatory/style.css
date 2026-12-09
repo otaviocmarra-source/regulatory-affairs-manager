@@ -18,6 +18,8 @@
     justify-content:flex-start!important; background:transparent; color:#cfdae2; border:1px solid transparent;
     border-radius:8px; min-height:2.43rem; padding:.36rem .65rem; box-shadow:none;
 }
+[data-testid="stSidebar"] .stButton button > div,
+[data-testid="stSidebar"] .stButton button [data-has-shortcut] {justify-content:flex-start; text-align:left;}
 [data-testid="stSidebar"] .stButton button p {font-size:.865rem; font-weight:480;}
 [data-testid="stSidebar"] .stButton button:hover,
 [data-testid="stSidebar"] .stButton button:focus-visible {background:#1d394a; color:#fff; border-color:#335263;}
@@ -36,7 +38,8 @@
 .ram-sidebar-footer {color:#a8bac6; font-size:.728rem; padding:.83rem .62rem 0; margin-top:.7rem; border-top:1px solid #284151;}
 .ram-sidebar-footer .ram-dot {width:7px;height:7px;background:#50c5a6;box-shadow:none;}
 .ram-icon {font-family:"Material Symbols Rounded";font-weight:normal;font-style:normal;font-size:20px;
-    line-height:1; display:inline-block; white-space:nowrap; -webkit-font-feature-settings:"liga"; -webkit-font-smoothing:antialiased;}
+    line-height:1; display:inline-block; width:1em; height:1em; flex:none; overflow:hidden;
+    vertical-align:middle; -webkit-font-smoothing:antialiased;}
 .ram-top {display:flex; gap:.6rem; align-items:center; justify-content:space-between; flex-wrap:wrap;
     padding:.08rem 0 .8rem; border-bottom:1px solid var(--ram-line); color:#5e7181; font-size:.805rem;}
 .ram-top b {font-weight:650; color:#263e4f;}
@@ -124,4 +127,34 @@
     .ram-hero h2 {font-size:1.32rem;}
     .ram-agenda-row {flex-wrap:wrap;}
     .ram-panel {overflow-x:auto;}
+}
+
+.ram-icon::before {content:attr(data-glyph);}
+.ram-sign-in {display:grid; gap:.45rem; background:white; border:1px solid var(--ram-line);
+    border-radius:12px; padding:1rem 1.25rem; color:var(--ram-ink);}
+.ram-sign-in label {font-size:.875rem; font-weight:600;}
+.ram-sign-in input:not([type="hidden"]) {min-height:2.65rem; width:100%; margin:0 0 .35rem; padding:.5rem .68rem;
+    border:1px solid #b9c7d1; border-radius:7px; background:#f7f9fb; color:inherit; font:inherit;}
+.ram-sign-in button {min-height:2.55rem; border:1px solid transparent; border-radius:8px;
+    background:#0b8276; color:#fff; font:inherit; font-weight:675; cursor:pointer;}
+.ram-sign-in button:hover {background:#096e64;}
+.ram-sign-out button {display:flex; align-items:center; justify-content:flex-start; gap:.5rem; width:100%;
+    min-height:2.43rem; padding:.36rem .65rem; border:1px solid transparent; border-radius:8px;
+    background:transparent; color:#cfdae2; font:inherit; font-size:.865rem; cursor:pointer;}
+.ram-sign-out button:hover {background:#1d394a; color:#fff; border-color:#335263;}
+.ram-sign-out .ram-icon {font-size:16px;}
+.ram-sign-in input:focus-visible,.ram-sign-in button:focus-visible,.ram-sign-out button:focus-visible {
+    outline:2px solid #2ca58e; outline-offset:2px;
+}
+
+.ram-remember {display:flex; align-items:center; gap:.45rem; margin:.15rem 0 .5rem; cursor:pointer;}
+.ram-remember input {accent-color:#0b8276;}
+.ram-sign-in input[type="checkbox"] {min-height:auto; width:auto; margin:0;}
+.ram-sidebar-user {margin-top:.45rem; padding-top:.7rem; overflow-wrap:anywhere;}
+.st-key-dashboard_action [data-testid="stButton"] {display:flex; justify-content:flex-end;}
+.ram-metric-head > span:first-child {min-width:0; overflow-wrap:anywhere;}
+.ram-brand > div:last-child {min-width:0;}
+[data-testid="stTextInput"] input,[data-testid="stTextArea"] textarea {font-size:.94rem;}
+@media (max-width:580px) {
+    .st-key-dashboard_action [data-testid="stButton"] {justify-content:flex-start;}
 }

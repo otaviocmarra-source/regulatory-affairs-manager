@@ -170,6 +170,13 @@ CREATE TABLE IF NOT EXISTS accounts (
     session_version INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS browser_sessions (
+    token_hash TEXT PRIMARY KEY,
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    account_version INTEGER NOT NULL,
+    issued BIGINT NOT NULL,
+    last_seen BIGINT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS login_limits (
     name TEXT PRIMARY KEY,
     failures INTEGER NOT NULL,

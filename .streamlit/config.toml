@@ -5,6 +5,10 @@ gatherUsageStats = false
 headless = true
 maxUploadSize = 25
 
+[client]
+showErrorDetails = "none"
+toolbarMode = "minimal"
+
 [theme]
 base = "light"
 primaryColor = "#0b8276"

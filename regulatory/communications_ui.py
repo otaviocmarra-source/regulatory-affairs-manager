@@ -26,7 +26,7 @@ def page(can_edit, can_review, user):
         """SELECT c.*, pr.subject AS process FROM communications c LEFT JOIN processes pr ON pr.id = c.process_id
            WHERE c.product_id = ? ORDER BY c.occurred DESC, c.id DESC""", (product_id,)
     )
-    draft, received, history = st.tabs(["Elaborar e-mail", "Registrar resposta", "Histórico e pendências"], key="communication_tabs", on_change="rerun")
+    draft, received, history = ui.tab_group(["Elaborar e-mail", "Registrar resposta", "Histórico e pendências"], key="communication_tabs")
     if can_edit or can_review:
         with draft:
             planner(product, processes, mapping, key, user)
@@ -48,10 +48,10 @@ def planner(product, processes, mapping, key, user):
     requested = st.date_input("Prazo desejado para retorno", value=None, format="DD/MM/YYYY")
     due = requested.isoformat() if requested else ""
     template_key = f"{key}_plan_{'-'.join(map(str, chosen))}"
-    content = st.text_area(
-        "Solicitações e referências",
+    content = ui.draft_text(
+        "Solicitações e referências", template_key,
         value="\n\n".join(point_text(mapping[ident]) for ident in chosen),
-        key=template_key, height=195, max_chars=24_000,
+        height=195, max_chars=24_000,
         help="Edite, exclua ou reorganize os apontamentos. Inclua informações adicionais e contexto da mensagem.",
     )
     compact = st.checkbox("Versão mais curta")
@@ -69,7 +69,8 @@ def planner(product, processes, mapping, key, user):
             try:
                 args = (product["name"], purpose, language, tone, content, ui.friendly_date(due) if due else "")
                 if use_ai:
-                    draft = comm.assist(*args, consent, consent, user.id if user else None, compact)
+                    with st.spinner("Preparando o rascunho…"):
+                        draft = comm.assist(*args, consent, consent, user.id if user else None, compact)
                 else:
                     draft = comm.template(*args, compact)
                 st.session_state[f"{key}_preview"] = draft
@@ -80,10 +81,10 @@ def planner(product, processes, mapping, key, user):
     if not preview:
         return
     rev = st.session_state[f"{key}_preview_revision"]
-    subject = st.text_input("Assunto", preview["subject"], key=f"{key}_subject_{rev}", max_chars=500)
-    target = st.text_area("Rascunho para o fabricante", preview["message"], key=f"{key}_out_{rev}", height=240, max_chars=24_000)
-    pt = st.text_area("Versão em português para conferência", preview["portuguese"],
-                      key=f"{key}_pt_{rev}", height=180, max_chars=24_000)
+    subject = ui.draft_text("Assunto", f"{key}_subject_{rev}", preview["subject"], multiline=False, max_chars=500)
+    target = ui.draft_text("Rascunho para o fabricante", f"{key}_out_{rev}", preview["message"], height=240, max_chars=24_000)
+    pt = ui.draft_text("Versão em português para conferência", f"{key}_pt_{rev}", preview["portuguese"],
+                       height=180, max_chars=24_000)
     ui.download("Baixar rascunho", f"{subject}\n\n{target}".encode(), "email-fabricante.txt", "text/plain")
     if st.button("Registrar rascunho no histórico", key=f"{key}_save_draft"):
         try:
