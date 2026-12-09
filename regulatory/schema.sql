@@ -1,0 +1,320 @@
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS manufacturers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    country TEXT NOT NULL,
+    identifier TEXT NOT NULL DEFAULT '',
+    site TEXT NOT NULL DEFAULT '',
+    contact TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS products (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    risk_class TEXT NOT NULL CHECK (risk_class IN ('III', 'IV')),
+    category TEXT NOT NULL,
+    manufacturer_id INTEGER NOT NULL REFERENCES manufacturers(id),
+    status TEXT NOT NULL,
+    owner TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS processes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    subject TEXT NOT NULL,
+    process_number TEXT NOT NULL DEFAULT '',
+    registration TEXT NOT NULL DEFAULT '',
+    expediente TEXT NOT NULL DEFAULT '',
+    protocol_date TEXT NOT NULL DEFAULT '',
+    registration_expiry TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL,
+    owner TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS requirements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    process_id INTEGER NOT NULL REFERENCES processes(id),
+    title TEXT NOT NULL,
+    received TEXT NOT NULL DEFAULT '',
+    due TEXT NOT NULL,
+    status TEXT NOT NULL,
+    owner TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS certificates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    manufacturer_id INTEGER NOT NULL REFERENCES manufacturers(id),
+    identifier TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    issued TEXT NOT NULL DEFAULT '',
+    expiry TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL,
+    url TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS chapters (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    position INTEGER NOT NULL CHECK (position > 0),
+    name TEXT NOT NULL,
+    notes TEXT NOT NULL DEFAULT '',
+    UNIQUE(product_id, position)
+);
+CREATE TABLE IF NOT EXISTS checklist (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chapter_id INTEGER NOT NULL REFERENCES chapters(id),
+    title TEXT NOT NULL,
+    reference TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'Pendente',
+    reviewer TEXT NOT NULL DEFAULT '',
+    reviewed_at TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS documents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    UNIQUE(product_id, kind, title)
+);
+CREATE TABLE IF NOT EXISTS versions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    document_id INTEGER NOT NULL REFERENCES documents(id),
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    version TEXT NOT NULL,
+    filename TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    content BLOB NOT NULL,
+    locations TEXT NOT NULL,
+    notice TEXT NOT NULL,
+    uploaded_at TEXT NOT NULL,
+    UNIQUE(document_id, revision),
+    UNIQUE(document_id, version)
+);
+CREATE TABLE IF NOT EXISTS annexes (
+    chapter_id INTEGER NOT NULL REFERENCES chapters(id),
+    version_id INTEGER NOT NULL REFERENCES versions(id),
+    PRIMARY KEY(chapter_id, version_id)
+);
+CREATE TABLE IF NOT EXISTS findings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    field TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    suggestion TEXT NOT NULL,
+    version_a INTEGER NOT NULL REFERENCES versions(id),
+    version_b INTEGER NOT NULL REFERENCES versions(id),
+    location_a TEXT NOT NULL,
+    location_b TEXT NOT NULL,
+    excerpt_a TEXT NOT NULL,
+    excerpt_b TEXT NOT NULL,
+    fingerprint TEXT NOT NULL UNIQUE,
+    status TEXT NOT NULL DEFAULT 'A revisar',
+    reviewer TEXT NOT NULL DEFAULT '',
+    reviewed_at TEXT NOT NULL DEFAULT '',
+    review_notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS labels (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    presentation TEXT NOT NULL,
+    market TEXT NOT NULL DEFAULT 'Brasil',
+    issuer TEXT NOT NULL DEFAULT '',
+    udi_di TEXT NOT NULL DEFAULT '',
+    udi_pi TEXT NOT NULL DEFAULT '',
+    version_id INTEGER REFERENCES versions(id),
+    status TEXT NOT NULL,
+    reviewer TEXT NOT NULL DEFAULT '',
+    review_date TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    UNIQUE(product_id, presentation, market)
+);
+CREATE TABLE IF NOT EXISTS laws (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    identifier TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    source TEXT NOT NULL,
+    url TEXT NOT NULL,
+    published TEXT NOT NULL DEFAULT '',
+    effective TEXT NOT NULL DEFAULT '',
+    ended TEXT NOT NULL DEFAULT '',
+    verified TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL,
+    notes TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS law_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    law_id INTEGER NOT NULL REFERENCES laws(id),
+    captured_at TEXT NOT NULL,
+    snapshot TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_process_product ON processes(product_id);
+CREATE INDEX IF NOT EXISTS idx_requirements_due ON requirements(due);
+CREATE INDEX IF NOT EXISTS idx_versions_document ON versions(document_id);
+CREATE INDEX IF NOT EXISTS idx_findings_product ON findings(product_id, status);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_products_code_case ON products(lower(code));
+CREATE TABLE IF NOT EXISTS accounts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE,
+    display_name TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('Administrador', 'Editor', 'Revisor', 'Consulta')),
+    active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+    session_version INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS login_limits (
+    name TEXT PRIMARY KEY,
+    failures INTEGER NOT NULL,
+    valid_until INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS account_audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id INTEGER REFERENCES accounts(id),
+    actor_id INTEGER REFERENCES accounts(id),
+    action TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS product_grants (
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    PRIMARY KEY (account_id, product_id)
+);
+CREATE TABLE IF NOT EXISTS knowledge (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    applicability TEXT NOT NULL,
+    body TEXT NOT NULL,
+    law_id INTEGER REFERENCES laws(id),
+    source_url TEXT NOT NULL DEFAULT '',
+    edition TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS knowledge_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    knowledge_id INTEGER NOT NULL REFERENCES knowledge(id),
+    snapshot TEXT NOT NULL,
+    captured_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS analysis_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    mode TEXT NOT NULL,
+    instruction TEXT NOT NULL,
+    sources TEXT NOT NULL,
+    limitations TEXT NOT NULL,
+    engine TEXT NOT NULL,
+    author_id INTEGER REFERENCES accounts(id),
+    analyst TEXT NOT NULL,
+    prior_id INTEGER REFERENCES analysis_runs(id),
+    process_id INTEGER REFERENCES processes(id),
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS analysis_points (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id INTEGER NOT NULL REFERENCES analysis_runs(id),
+    classification TEXT NOT NULL,
+    nature TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    justification TEXT NOT NULL,
+    impact TEXT NOT NULL,
+    correction TEXT NOT NULL,
+    question TEXT NOT NULL,
+    norm TEXT NOT NULL,
+    evidence TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'A revisar',
+    reviewer TEXT NOT NULL DEFAULT '',
+    justification_review TEXT NOT NULL DEFAULT '',
+    reviewed_at TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS analysis_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    point_id INTEGER NOT NULL REFERENCES analysis_points(id),
+    action TEXT NOT NULL,
+    author_id INTEGER REFERENCES accounts(id),
+    author TEXT NOT NULL,
+    notes TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS communications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    manufacturer_id INTEGER NOT NULL REFERENCES manufacturers(id),
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    process_id INTEGER REFERENCES processes(id),
+    direction TEXT NOT NULL,
+    purpose TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    language TEXT NOT NULL,
+    tone TEXT NOT NULL,
+    message TEXT NOT NULL,
+    portuguese TEXT NOT NULL,
+    related_points TEXT NOT NULL,
+    due TEXT NOT NULL DEFAULT '',
+    occurred TEXT NOT NULL,
+    author_id INTEGER REFERENCES accounts(id),
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS communication_reviews (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    communication_id INTEGER NOT NULL REFERENCES communications(id),
+    point_id INTEGER REFERENCES analysis_points(id),
+    assessment TEXT NOT NULL,
+    notes TEXT NOT NULL,
+    author TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ai_usage (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    purpose TEXT NOT NULL,
+    account_id INTEGER REFERENCES accounts(id),
+    day TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS synthetic_versions (
+    version_id INTEGER PRIMARY KEY REFERENCES versions(id)
+);
+CREATE TABLE IF NOT EXISTS demo_records (
+    entity TEXT NOT NULL,
+    record_id INTEGER NOT NULL,
+    PRIMARY KEY (entity, record_id)
+);
+CREATE TABLE IF NOT EXISTS removed_records (
+    entity TEXT NOT NULL,
+    record_id INTEGER NOT NULL,
+    actor TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    removed_at TEXT NOT NULL,
+    PRIMARY KEY (entity, record_id)
+);
+CREATE TABLE IF NOT EXISTS projects (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    name TEXT NOT NULL,
+    objective TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL,
+    owner TEXT NOT NULL DEFAULT '',
+    started TEXT NOT NULL DEFAULT '',
+    deadline TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS activities (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    process_id INTEGER REFERENCES processes(id),
+    title TEXT NOT NULL,
+    status TEXT NOT NULL,
+    owner TEXT NOT NULL DEFAULT '',
+    due TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_projects_product ON projects(product_id);
+CREATE INDEX IF NOT EXISTS idx_activities_project_due ON activities(project_id, due);

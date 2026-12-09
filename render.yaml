@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: regulatory-affairs-manager
+    runtime: docker
+    plan: free
+    region: virginia
+    branch: main
+    autoDeployTrigger: checksPass
+    healthCheckPath: /_stcore/health
+    envVars:
+      - key: RAM_DEPLOYMENT
+        value: online
+      - key: RAM_DEMO
+        value: "0"
+      - key: RAM_DATABASE_URL
+        sync: false
+      - key: RAM_SETUP_TOKEN
+        generateValue: true
+      - key: RAM_AI_MASTER_KEY
+        generateValue: true

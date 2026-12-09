@@ -1,0 +1,1 @@
+"""Regulatory Affairs Manager."""

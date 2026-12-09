@@ -1,0 +1,12 @@
+.git
+.github
+**/__pycache__
+*.pyc
+.env
+.env.*
+dados
+.venv
+tests
+*.sqlite*
+*.zip
+.streamlit/secrets.toml

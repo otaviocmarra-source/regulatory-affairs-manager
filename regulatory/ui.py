@@ -1,0 +1,380 @@
+from contextvars import ContextVar
+from datetime import date, timedelta
+from html import escape
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import pandas as pd
+import streamlit as st
+
+from regulatory import db
+
+
+GROUPS = (
+    ("Visão geral", (
+        ("painel", "Painel de controle", "space_dashboard"),
+        ("produtos", "Produtos e fabricantes", "inventory_2"),
+        ("processos", "Processos ANVISA", "account_balance"),
+        ("projetos", "Projetos e atividades", "assignment"),
+    )),
+    ("Documentação", (
+        ("dossies", "Dossiês e checklist", "checklist"),
+        ("documentos", "Documentos", "folder_open"),
+        ("comparacao", "Comparação documental", "compare_arrows"),
+        ("revisao", "Revisão técnico-regulatória", "fact_check"),
+        ("rotulagem", "Rotulagem e UDI", "qr_code_2"),
+    )),
+    ("Acompanhamento", (
+        ("prazos", "Exigências e prazos", "event_available"),
+        ("comunicacao", "Comunicação com Fabricantes", "mail"),
+        ("cbpf", "Certificados CBPF", "verified"),
+        ("legislacao", "Base de legislação", "menu_book"),
+        ("relatorios", "Relatórios", "download"),
+    )),
+)
+NAV = {route: (label, icon_name) for _, entries in GROUPS for route, label, icon_name in entries}
+NAV.update(conta=("Minha conta", "person"), acessos=("Gerenciar acessos", "admin_panel_settings"),
+           ia=("Configurar IA", "smart_toy"), dados=("Administração de dados", "database"))
+SCOPE = ContextVar("ram_product_scope", default=None)
+
+
+def set_scope(product_ids):
+    SCOPE.set(None if product_ids is None else tuple(product_ids))
+
+
+def restriction(column):
+    identifiers = SCOPE.get()
+    active = f"NOT EXISTS (SELECT 1 FROM removed_records rm WHERE rm.entity = 'products' AND rm.record_id = {column})"
+    if identifiers is None:
+        return active, ()
+    if not identifiers:
+        return "1 = 0", ()
+    marks = ", ".join("?" for _ in identifiers)
+    return f"{active} AND {column} IN ({marks})", identifiers
+
+
+def scoped(query, column, *, condition="1 = 1", params=(), suffix=""):
+    limit, ids = restriction(column)
+    return db.rows(f"{query} WHERE {condition} AND {limit} {suffix}", (*params, *ids))
+
+STYLE = Path(__file__).with_name("style.css").read_text(encoding="utf-8")
+
+
+def h(value):
+    return escape(str(value), quote=True)
+
+
+def icon(name):
+    return f'<span aria-hidden="true" class="ram-icon">{name}</span>'
+
+
+def render_html(markup):
+    st.html(markup)
+
+
+def navigate(route):
+    st.query_params["pagina"] = route
+
+
+def navigation():
+    current = st.query_params.get("pagina", "painel")
+    if current not in NAV:
+        current = "painel"
+    with st.sidebar:
+        render_html(
+            f'<div class="ram-brand"><div class="ram-brand-mark">{icon("health_and_safety")}</div>'
+            '<div><b>Regulatory Affairs<br>Manager</b><small>Dispositivos médicos · Brasil</small></div></div>'
+        )
+        for section, entries in GROUPS:
+            render_html(f'<p class="ram-nav-label">{h(section)}</p>')
+            for route, label, symbol in entries:
+                st.button(label, key=f"nav_{route}", icon=f":material/{symbol}:",
+                          width="stretch", type="primary" if current == route else "tertiary",
+                          on_click=navigate, args=(route,))
+        render_html('<div class="ram-sidebar-footer"><span class="ram-dot"></span> &nbsp; Armazenamento local · v1.0</div>')
+    demo = db.rows("SELECT value FROM settings WHERE key = 'initialized'")[0]["value"].startswith("demo")
+    tag = "Ambiente demonstrativo" if demo else "Ambiente local"
+    render_html(
+        f'<div class="ram-top"><span>{icon("grid_view")} Área regulatória <span class="ram-sep">/</span>'
+        f'<b>{h(NAV[current][0])}</b></span><span class="ram-env"><span class="ram-dot"></span>{h(tag)}</span></div>'
+    )
+    return current
+
+
+def heading(title, subtitle):
+    render_html(f'<div><h1 class="ram-title">{h(title)}</h1><p class="ram-subtitle">{h(subtitle)}</p></div>')
+
+
+def table(data, columns, empty="Nenhum registro encontrado."):
+    if not data:
+        st.info(empty)
+        return
+    frame = pd.DataFrame([{label: row.get(key, "") for key, label in columns.items()} for row in data])
+    st.dataframe(frame, hide_index=True, width="stretch", height="auto")
+
+
+def product_list():
+    return scoped(
+        "SELECT p.*, m.name AS manufacturer FROM products p JOIN manufacturers m ON m.id = p.manufacturer_id",
+        "p.id", suffix="ORDER BY p.code",
+    )
+
+
+def record_picker(label, records, formatter, key, selected=None, placeholder=None):
+    mapping = {record["id"]: record for record in records}
+    ids = list(mapping)
+    index = ids.index(selected) if selected in mapping else (None if placeholder else (0 if ids else None))
+    record_id = st.selectbox(label, ids, index=index, key=key, format_func=lambda ident: formatter(mapping[ident]),
+                             placeholder=placeholder or "Selecione uma opção")
+    return mapping.get(record_id)
+
+
+def product_picker(key, label="Produto"):
+    records = product_list()
+    if not records:
+        st.info("Cadastre um fabricante e um produto para começar.")
+        st.button("Abrir cadastros", key=f"{key}_go", on_click=navigate, args=("produtos",))
+        return None
+    return record_picker(label, records, lambda r: f'{r["code"]} · {r["name"]}', key)
+
+
+def edit_picker(records, formatter, key, create="Novo cadastro"):
+    mapping = {record["id"]: record for record in records}
+    ident = st.selectbox("Registro a editar", [None, *mapping], key=key,
+                         format_func=lambda value: create if value is None else formatter(mapping[value]))
+    return mapping.get(ident, {})
+
+
+def text_input(label, current, field, *, area=False, max_chars=200):
+    control = st.text_area if area else st.text_input
+    return control(label, value=str(current.get(field, "")), max_chars=max_chars).strip()
+
+
+def select_value(label, options, current, field):
+    value = current.get(field)
+    return st.selectbox(label, options, index=options.index(value) if value in options else 0)
+
+
+def date_input(label, current, field):
+    value = current.get(field)
+    selected = st.date_input(label, value=date.fromisoformat(value) if value else None,
+                             min_value=date(1900, 1, 1), max_value=date(2150, 12, 31), format="DD/MM/YYYY")
+    return selected.isoformat() if selected else ""
+
+
+def friendly_date(value):
+    return date.fromisoformat(value[:10]).strftime("%d/%m/%Y") if value else "—"
+
+
+def due_state(value):
+    if not value:
+        return "Sem data"
+    days = (date.fromisoformat(value) - db.today()).days
+    if days < 0:
+        return "Vencido"
+    if days == 0:
+        return "Hoje"
+    return f"Em {days} d"
+
+
+def required(record, fields):
+    if any(not record.get(field) for field in fields):
+        raise ValueError("Preencha os campos obrigatórios marcados com *.")
+
+
+def ordered_dates(record, start, end, message):
+    if record.get(start) and record.get(end) and record[end] < record[start]:
+        raise ValueError(message)
+
+
+def valid_url(url):
+    if not url:
+        return
+    parts = urlsplit(url)
+    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
+        raise ValueError("Informe um endereço HTTPS válido.")
+
+
+def save_record(table_name, current, record, fields, message="Registro salvo.", prepare=None):
+    try:
+        required(record, fields)
+        if prepare:
+            prepare(record)
+        db.save(table_name, record, current.get("id"))
+    except ValueError as exc:
+        st.error(str(exc))
+    except db.INTEGRITY_ERRORS:
+        st.error("O registro viola uma regra de cadastro. Confira se o código, a versão ou a combinação de campos já existe.")
+    else:
+        flash(message)
+
+
+def flash(message):
+    st.session_state["ram_flash"] = message
+    st.rerun()
+
+
+def version_label(row):
+    return f'{row["kind"]} · {row["title"]} · v{row["version"]}'
+
+
+def upcoming():
+    requirements = scoped(
+        """SELECT r.title, r.due, p.name AS product, 'Exigência' AS kind
+           FROM requirements r JOIN processes pr ON pr.id = r.process_id
+           JOIN products p ON p.id = pr.product_id""", "p.id", condition="r.status IN ('Aberta', 'Em elaboração')"
+    )
+    maker_filter, maker_ids = restriction("pm.id")
+    allowed_makers = "1 = 1" if SCOPE.get() is None else (
+        f"EXISTS(SELECT 1 FROM products pm WHERE pm.manufacturer_id = m.id AND {maker_filter})"
+    )
+    certificates = db.rows(
+        """SELECT 'Vencimento de CBPF' AS title, c.expiry AS due, m.name AS product, 'CBPF' AS kind
+           FROM certificates c JOIN manufacturers m ON m.id = c.manufacturer_id
+           WHERE c.status = 'Emitido' AND c.expiry != ''""" + f" AND {allowed_makers}", maker_ids,
+    )
+    registrations = scoped(
+        """SELECT 'Vencimento de registro' AS title, MAX(pr.registration_expiry) AS due, p.name AS product, 'Registro' AS kind
+           FROM processes pr JOIN products p ON p.id = pr.product_id""", "p.id",
+        condition="pr.status = 'Deferido' AND pr.registration != '' AND pr.registration_expiry != ''",
+        suffix="GROUP BY p.id, pr.registration",
+    )
+    activities = scoped(
+        """SELECT a.title, a.due, pr.name AS product, 'Atividade' AS kind FROM activities a
+           JOIN projects pr ON pr.id = a.project_id""", "pr.product_id",
+        condition="a.due != '' AND a.status IN ('Pendente', 'Em andamento', 'Aguardando terceiros')",
+    )
+    cutoff = (db.today() + timedelta(days=30)).isoformat()
+    return sorted([row for row in requirements + certificates + registrations + activities if row["due"] <= cutoff],
+                  key=lambda row: (row["due"], row["kind"], row["title"]))
+
+
+def metric(label, value, note, glyph, color):
+    return (
+        f'<div class="ram-metric"><div class="ram-metric-head"><span>{h(label)}</span>'
+        f'<span class="ram-metric-icon {color}">{icon(glyph)}</span></div>'
+        f'<strong>{value}</strong><small>{h(note)}</small></div>'
+    )
+
+
+def link(route, text, css="ram-textlink"):
+    return f'<a class="{css}" href="?pagina={route}" target="_self">{h(text)}{icon("arrow_forward")}</a>'
+
+
+def dashboard():
+    top, actions = st.columns([3.1, 1.07], vertical_alignment="center")
+    with top:
+        heading("Painel regulatório", "Acompanhe a regularização dos dispositivos médicos no Brasil.")
+    with actions:
+        st.button("Adicionar documento", type="primary", icon=":material/upload_file:", width="stretch",
+                  on_click=navigate, args=("documentos",))
+    products = product_list()
+    counts = {
+        row["status"]: row["total"] for row in scoped(
+            "SELECT status, COUNT(*) AS total FROM processes", "product_id", suffix="GROUP BY status")
+    }
+    active = sum(counts.get(status, 0) for status in ("Em preparação", "Protocolado", "Em análise", "Em exigência"))
+    pending = scoped("SELECT COUNT(*) AS total FROM findings", "product_id",
+                     condition="status IN ('A revisar', 'Confirmada')")[0]["total"]
+    pending += scoped(
+        "SELECT COUNT(*) AS total FROM analysis_points po JOIN analysis_runs ar ON ar.id = po.run_id",
+        "ar.product_id", condition="po.status IN ('A revisar', 'Aceito', 'Aguardando fabricante')",
+    )[0]["total"]
+    agenda = upcoming()
+    cls_iii = sum(1 for row in products if row["risk_class"] == "III")
+    cls_iv = len(products) - cls_iii
+    review = counts.get("Em análise", 0)
+    demands = counts.get("Em exigência", 0)
+    dates_count = len(agenda)
+    agenda_title = (
+        "Nenhum prazo a acompanhar" if not dates_count else
+        "1 prazo requer acompanhamento" if dates_count == 1 else f"{dates_count} prazos requerem acompanhamento"
+    )
+    month = (
+        "janeiro", "fevereiro", "março", "abril", "maio", "junho",
+        "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
+    )[db.today().month - 1]
+    render_html(
+        f'<section class="ram-hero"><div><div class="ram-hero-label">{icon("calendar_month")} '
+        f'{db.today().day} de {month} de {db.today().year}</div>'
+        f'<h2>{h(agenda_title)}</h2><p>Vencimentos pendentes e compromissos dos próximos 30 dias.</p></div>'
+        f'{link("prazos", "Acompanhar prazos", "ram-hero-link")}</section>'
+    )
+    cards = (
+        metric("Produtos cadastrados", len(products), f"{cls_iii} classe III · {cls_iv} classe IV", "inventory_2", "teal"),
+        metric("Processos ativos", active, f"{review} em análise · {demands} em exigência", "account_balance", "blue"),
+        metric("Prazos a acompanhar", dates_count, "Exigências, CBPF e registros", "event_upcoming", "amber"),
+        metric("Divergências abertas", pending, "A revisar ou em tratamento", "policy", "red"),
+    )
+    render_html('<section class="ram-metrics">' + "".join(cards) + "</section>")
+    chart_items = (
+        ("Em preparação", "#9cb2c5"), ("Protocolado", "#6d97c4"), ("Em análise", "#459caa"),
+        ("Em exigência", "#e2a64f"), ("Deferido", "#29a38d"),
+        ("Indeferido", "#db8484"), ("Arquivado", "#8f99a4"),
+    )
+    maximum = max(1, *counts.values())
+    bars = "".join(
+        f'<div class="ram-bar-row"><span>{h(name)}</span><div class="ram-bar-track">'
+        f'<div class="ram-bar-fill" style="width:{counts.get(name, 0) * 100 / maximum:.2f}%;background:{color}"></div>'
+        f'</div><b>{counts.get(name, 0)}</b></div>'
+        for index, (name, color) in enumerate(chart_items) if index < 5 or counts.get(name)
+    )
+    agenda_rows = []
+    for entry in agenda[:4]:
+        state = due_state(entry["due"])
+        tone = "red" if state in ("Vencido", "Hoje") else "amber" if entry["kind"] == "Exigência" else "green"
+        agenda_rows.append(
+            f'<div class="ram-agenda-row"><div class="ram-agenda-title"><b>{h(entry["title"])}</b>'
+            f'<small>{h(entry["kind"])} · {h(entry["product"])}</small></div>'
+            f'<time class="ram-date">{friendly_date(entry["due"])}</time><span class="ram-tag {tone}">{state}</span></div>'
+        )
+    agenda_markup = "".join(agenda_rows) or '<p class="ram-empty">Nenhum vencimento pendente nos próximos 30 dias.</p>'
+    render_html(
+        '<section class="ram-overview"><div class="ram-panel"><div class="ram-panel-head">'
+        '<div><h3>Processos por status</h3><p class="ram-panel-sub">Distribuição dos processos cadastrados</p></div>'
+        f'{link("processos", "Ver processos")}</div><div class="ram-chart">{bars}</div></div>'
+        '<div class="ram-panel"><div class="ram-panel-head"><div><h3>Agenda regulatória</h3>'
+        '<p class="ram-panel-sub">Vencidos e próximos 30 dias</p></div>'
+        f'{link("prazos", "Ver agenda")}</div>{agenda_markup}</div></section>'
+    )
+    if products:
+        portfolio = "".join(
+            f'<tr><td>{h(row["name"])}</td><td>{h(row["code"])}</td><td>Classe {h(row["risk_class"])}</td>'
+            f'<td><span class="ram-tag {"green" if row["status"] == "Registrado" else ""}">{h(row["status"])}</span></td>'
+            f'<td>{h(row["owner"] or "—")}</td></tr>'
+            for row in products[:4]
+        )
+        render_html(
+            '<section class="ram-panel"><div class="ram-panel-head"><div><h3>Portfólio regulatório</h3>'
+            '<p class="ram-panel-sub">Dispositivos e responsáveis</p></div>'
+            f'{link("produtos", "Ver produtos")}</div><table class="ram-table">'
+            '<thead><tr><th>Produto</th><th>Código</th><th>Risco</th><th>Status</th><th>Responsável</th></tr></thead>'
+            f'<tbody>{portfolio}</tbody></table></section>'
+        )
+
+
+def download(label, data, filename, mime):
+    from regulatory import auth
+
+    if not auth.enabled():
+        st.download_button(label, data, filename, mime, icon=":material/download:", on_click="ignore")
+        return
+    # Sensitive bytes travel in the authenticated Streamlit session.
+    # The iframe makes a browser-local Blob without a retrievable /media URL.
+    import base64
+    from streamlit.components.v1 import html as component
+
+    encoded = base64.b64encode(data).decode("ascii")
+    component(
+        f'<button id="download" style="font:600 14px system-ui;color:#156b61;background:#edf8f5;'
+        f'border:1px solid #bfdfd7;border-radius:8px;padding:9px 15px;cursor:pointer">{h(label)}</button>'
+        f'<i id="file" data-filename="{h(filename)}" data-mime="{h(mime)}" '
+        f'data-content="{encoded}" hidden></i>'
+        '<script>document.getElementById("download").onclick=()=>{'
+        'const info=document.getElementById("file").dataset;'
+        'const raw=atob(info.content), bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));'
+        'const url=URL.createObjectURL(new Blob([bytes],{type:info.mime}));'
+        'const link=document.createElement("a");link.href=url;link.download=info.filename;'
+        'document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);};</script>',
+        height=46,
+    )

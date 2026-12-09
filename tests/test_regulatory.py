@@ -1,0 +1,256 @@
+import json
+import os
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
+from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
+from uuid import uuid4
+
+import psycopg
+from docx import Document
+from openpyxl import load_workbook
+from PIL import Image, ImageDraw, ImageFont
+from psycopg import sql
+from pypdf import PdfReader
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfgen import canvas
+
+from regulatory import ai, auth, communications, db, documents, lifecycle, ocr, review, ui
+from regulatory.comparison import LocalComparison, Source
+from regulatory.export import pdf, sheets, word
+from regulatory.reports_ui import report_groups
+from regulatory.seed import example_content
+from regulatory.templates import CHAPTERS
+
+
+class LocalTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.env = patch.dict(os.environ, {
+            "RAM_DATABASE_URL": "", "RAM_DB_PATH": str(Path(self.temp.name) / "local.sqlite3"),
+            "RAM_DEPLOYMENT": "", "RAM_REQUIRE_AUTH": "0", "RAM_SETUP_TOKEN": "ficticio-teste-" * 3,
+            "RAM_AI_MASTER_KEY": "chave-ficticia-teste-" * 4, "RAM_GEMINI_KEY": "",
+        })
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        ui.set_scope(None)
+        self.addCleanup(ui.set_scope, None)
+        db.initialize(demo=True)
+
+    def test_document_versions_and_comparison_locations(self):
+        versions = db.versions(1)
+        self.assertEqual(len(versions), 7)
+        ifu = [row for row in versions if row["kind"] == "IFU"]
+        self.assertEqual([row["version"] for row in ifu], ["2.0", "1.0"])
+        self.assertTrue(ifu[0]["latest"])
+        details = db.version_detail(ifu[0]["id"])
+        location = json.loads(details["locations"])[2]
+        self.assertIn("parágrafo", location["label"])
+        sources = review.load_sources(1, [1, ifu[0]["id"], 5])
+        structured = [Source(source["id"], tuple(source["locations"])) for source in sources]
+        found = LocalComparison().compare(structured).findings
+        self.assertEqual(len(found), 4)
+        self.assertEqual(db.save_findings(1, found), 0)
+        self.assertTrue(any("Página 1" in point.left.location for point in found))
+        self.assertTrue(any("Aba" in point.right.location for point in found))
+        with self.assertRaises(ValueError):
+            review.load_sources(2, [ifu[0]["id"]])
+
+    def test_models_and_internal_review_are_traceable(self):
+        source = {"id": 2, "filename": "test.docx", "language": "Português", "notice": "",
+                  "kind": "IFU", "locations": [{"label": "Tabela 1", "text": "Validade: 18 meses"},
+                                               {"label": "Conclusão", "text": "Validade: 24 meses"}]}
+        points, _ = review.local_review(review.MODES[3], "", [source])
+        self.assertEqual([item.classification for item in points], ["Crítico"])
+        self.assertEqual({item["location"] for item in points[0].evidence}, {"Tabela 1", "Conclusão"})
+        sources = review.load_sources(1, [1, 3])
+        points, limits = review.local_review(review.MODES[1], "", sources)
+        run = review.save_run(1, review.MODES[1], "", sources, limits, "Revisão local", None, "Fictício", points, None, None)
+        result = db.rows(review.POINT_QUERY + " WHERE po.run_id = ?", (run,))
+        item = review.report_row(result[0])
+        self.assertIn("DOC-", item["documents"])
+        review.review_point(item["id"], "Aceito", None, "Fictício", "Confirmação simulada.")
+        self.assertEqual(db.rows("SELECT action FROM analysis_events")[0]["action"].split(" · ")[0], "Aceito")
+
+    def test_authorization_and_account_revocation(self):
+        auth.bootstrap("ficticio-teste-" * 3, "adm_demo", "Administradora fictícia", "senha de teste 42")
+        user = auth.authenticate("ADM_DEMO", "senha de teste 42")
+        self.assertTrue(user.can_admin)
+        staff_id = auth.add_account(user, "staff_demo", "Pessoa fictícia", "outra senha teste", "Editor")
+        staff = auth.authenticate("staff_demo", "outra senha teste")
+        self.assertTrue(staff.can_edit)
+        self.assertFalse(staff.can_review)
+        ticket = auth.begin_session(staff)
+        self.assertIsNotNone(auth.resolve_session(ticket))
+        self.assertIsNone(auth.resolve_session(ticket, now=ticket["last"] + 1801))
+        with self.assertRaises(ValueError):
+            auth.add_account(staff, "another", "Outro", "outra senha teste", "Administrador")
+        auth.update_account(user, staff_id, "Consulta", True, [2])
+        self.assertIsNone(auth.resolve_session(ticket))
+        ui.set_scope(auth.product_grants(staff_id))
+        self.assertEqual([r["id"] for r in ui.product_list()], [2])
+        exports = report_groups(["Produtos", "Processos", "Comparação documental", "CBPF"], None)
+        self.assertEqual(len(exports["Produtos"][1]), 1)
+        self.assertEqual(len(exports["Comparação documental"][1]), 0)
+        self.assertEqual(len(exports["CBPF"][1]), 1)
+
+    def test_login_rate_limit(self):
+        auth.bootstrap("ficticio-teste-" * 3, "adm_demo", "Admin fictícia", "senha de teste 42")
+        for _ in range(auth.MAX_FAILURES):
+            self.assertIsNone(auth.authenticate("adm_demo", "wrong secret"))
+        self.assertIsNone(auth.authenticate("adm_demo", "senha de teste 42"))
+
+    def test_ai_disabled_and_confirmed_use_restricts_quota(self):
+        with self.assertRaises(ai.AIError):
+            ai.run("Dados fictícios", [], consent=True, synthetic=True, purpose="Teste")
+        ai.save_configuration(ai.Config(enabled=True, daily=1), "chave-de-teste-do-provedor")
+        config = ai.config()
+        self.assertNotIn("chave-de-teste-do-provedor", config.api_secret)
+        with patch.object(ai.PROVIDERS["gemini"], "generate", return_value={"points": []}) as provider:
+            for consent, synthetic in ((False, True), (True, False)):
+                with self.assertRaises(ai.AIError):
+                    ai.run("Dados fictícios", [], consent=consent, synthetic=synthetic, purpose="Teste")
+            provider.assert_not_called()
+            ai.run("Dados fictícios", [], consent=True, synthetic=True, purpose="Teste")
+            with self.assertRaises(ai.AIError):
+                ai.run("Dados fictícios", [], consent=True, synthetic=True, purpose="Teste")
+            provider.assert_called_once()
+
+    def test_gemini_drops_unverifiable_evidence(self):
+        sources = review.load_sources(1, [1], include_raw=True)
+        location = sources[0]["locations"][0]
+        fields = {"classification": "Crítico", "nature": "Suspeita de inconsistência",
+                  "summary": "Leitura fictícia", "justification": "Justificativa fictícia",
+                  "impact": "", "question": "", "correction": "", "norm": ""}
+        cit = {"version_id": 1, "location": location["label"], "excerpt": "Validade: 24 meses", "translation": ""}
+        result = {"points": [fields | {"evidence": [cit]}, fields | {"evidence": [cit | {"location": "Página 999"}]}]}
+        with patch.object(ai, "run", return_value=(result, "Simulação")):
+            points, limits, _ = review.ai_review(review.MODES[3], "", sources, "", True, None)
+        self.assertEqual(len(points), 1)
+        self.assertEqual(points[0].evidence[0]["excerpt"], "Validade: 24 meses")
+        self.assertTrue(any("descartadas" in item for item in limits))
+
+    def test_communication_approval_preserves_history(self):
+        product = ui.product_list()[0]
+        sources = review.load_sources(product["id"], [1, 3])
+        points, limits = review.local_review(review.MODES[1], "", sources)
+        rid = review.save_run(product["id"], review.MODES[1], "", sources, limits, "Revisão local", None, "Fictício",
+                              points, None, 1)
+        point = db.rows("SELECT id FROM analysis_points WHERE run_id = ?", (rid,))[0]["id"]
+        draft = communications.template(product["name"], communications.PURPOSES[0], "Coreano", "Cordial", "SIM-01", "12/12/2026")
+        self.assertIn("문서 요청", draft["subject"])
+        self.assertIn("SIM-01", draft["portuguese"])
+        ident = communications.save(product, 1, "Recebida", "Resposta", "Ficção", "Coreano", "", "SIM-01 foi revisado", "",
+                                    [point], "", "2026-12-09", None)
+        record = db.rows("SELECT * FROM communications WHERE id = ?", (ident,))[0]
+        communications.approve_response(record, point, "Atendida", None, "Pessoa fictícia", "Parecer de teste")
+        state = db.rows("SELECT status FROM analysis_points WHERE id = ?", (point,))[0]["status"]
+        self.assertEqual(state, "Em tratamento")
+        self.assertEqual(len(db.rows("SELECT id FROM analysis_events WHERE point_id = ?", (point,))), 1)
+
+    def test_complex_exports_and_spreadsheet_literal(self):
+        groups = {"Inventário": ({"name": "Produto", "ref": "Evidência"}, [{"name": "=1+1", "ref": "정확한 값 · revisão"}])}
+        workbook = load_workbook(BytesIO(sheets(groups)))
+        self.assertEqual(workbook.active["A2"].data_type, "s")
+        self.assertEqual(workbook.active["A2"].value, "=1+1")
+        pages = PdfReader(BytesIO(pdf("Relatório de revisão", groups))).pages
+        self.assertIn("revisão", pages[0].extract_text())
+        paragraphs = Document(BytesIO(word("Relatório de revisão", groups))).paragraphs
+        self.assertTrue(any("정확한 값" in paragraph.text for paragraph in paragraphs))
+
+    def test_purge_examples_keeps_user_records_and_references(self):
+        manufacturer = db.save("manufacturers", dict(name="Cadastro do usuário", country="Brasil", identifier="",
+                                                     site="", contact="", notes=""))
+        self.assertGreater(lifecycle.purge_demo(), 10)
+        self.assertEqual(db.rows("SELECT id FROM manufacturers"), [{"id": manufacturer}])
+        self.assertEqual(db.rows("SELECT id FROM products"), [])
+        self.assertEqual(len(db.rows("SELECT id FROM laws")), 6)
+        db.initialize()
+        self.assertEqual(db.rows("SELECT id FROM products"), [])
+
+    def test_removal_preserves_linked_versions_and_cleans_unlinked(self):
+        original = len(db.versions(1))
+        message = lifecycle.remove("versions", 1, "Responsável fictício", "Arquivo superado")
+        self.assertIn("preservados", message)
+        self.assertEqual(len(db.versions(1)), original - 1)
+        self.assertIsNotNone(db.version_detail(1))
+        lifecycle.restore("versions", 1)
+        self.assertEqual(len(db.versions(1)), original)
+        lifecycle.remove("versions", 9, "Responsável fictício", "Excluir amostra")
+        self.assertIsNone(db.version_detail(9))
+
+    def test_dossier_and_empty_production(self):
+        self.assertEqual(len(CHAPTERS), 6)
+        self.assertEqual(len(db.rows("SELECT id FROM chapters WHERE product_id = 1")), 6)
+        with patch.dict(os.environ, {
+            "RAM_DB_PATH": str(Path(self.temp.name) / "prod.sqlite3"), "RAM_DEPLOYMENT": "online", "RAM_DEMO": "1",
+        }):
+            db.initialize()
+            self.assertFalse(db.rows("SELECT id FROM products"))
+            self.assertFalse(db.rows("SELECT id FROM manufacturers"))
+            self.assertFalse(db.rows("SELECT id FROM versions"))
+            self.assertEqual(db.rows("SELECT value FROM settings WHERE key = 'initialized'")[0]["value"], "local")
+            with self.assertRaises(ValueError):
+                lifecycle.validate_upload(False)
+            with self.assertRaises(ValueError):
+                lifecycle.validate_upload(True)
+
+    def test_ocr_scanned_pdf_and_language_detection(self):
+        if "eng" not in ocr.configuration()[1]:
+            self.skipTest("Tesseract não está instalado no ambiente de teste.")
+        font_path = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
+        if not font_path.exists():
+            self.skipTest("Fonte de teste indisponível.")
+        image = Image.new("RGB", (1050, 420), "white")
+        draw = ImageDraw.Draw(image)
+        draw.text((50, 100), "Storage conditions: 15 to 25 degrees Celsius", fill="black",
+                  font=ImageFont.truetype(str(font_path), 37))
+        buf = BytesIO()
+        report = canvas.Canvas(buf)
+        report.drawImage(ImageReader(image), 10, 400, width=575, height=230)
+        report.showPage()
+        report.save()
+        extraction = documents.extract("example_scan.pdf", buf.getvalue())
+        self.assertIn("OCR", extraction.locations[0].label)
+        self.assertIn("Storage", extraction.locations[0].text)
+        self.assertEqual(ocr.language("이 문서는 의료기기의 사용 방법과 보관 조건을 설명합니다."), "Coreano")
+        self.assertEqual(ocr.language("The clinical report describes the intended patient population and storage conditions."), "Inglês")
+
+
+@unittest.skipUnless(os.environ.get("RAM_TEST_POSTGRES_URL"), "Banco PostgreSQL de testes indisponível.")
+class PostgresTests(unittest.TestCase):
+    def test_simultaneous_version_writes_survive_reinitialization(self):
+        url = os.environ["RAM_TEST_POSTGRES_URL"]
+        schema = f"test_ram_{uuid4().hex[:10]}"
+        with psycopg.connect(url, autocommit=True) as con:
+            con.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
+        self.addCleanup(self.drop_schema, url, schema)
+        address = urlsplit(url)
+        scoped = urlunsplit(address._replace(query=urlencode(parse_qsl(address.query) + [("options", f"-c search_path={schema}")], quote_via=quote)))
+        with patch.dict(os.environ, {"RAM_DATABASE_URL": scoped, "RAM_DEPLOYMENT": ""}):
+            db.initialize(demo=True)
+            document = next(row for row in db.versions(1) if row["kind"] == "IFU")
+
+            def save(index):
+                content = example_content("Documento teste", [("Validade", f"{index} meses")], "docx")
+                extraction = documents.extract("teste.docx", content)
+                with db.connect() as con:
+                    db.lock_write(con, "document:1")
+                    return db.store_version(con, 1, "IFU", "Instruções de uso", f"teste-{index}",
+                                            "teste.docx", content, extraction, document["document_id"])
+
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                saved = list(pool.map(save, range(5)))
+            self.assertEqual(len(set(saved)), 5)
+            db.initialize(demo=True)
+            revisions = [row["revision"] for row in db.versions(1) if row["document_id"] == document["document_id"]]
+            self.assertEqual(revisions, [7, 6, 5, 4, 3, 2, 1])
+
+    @staticmethod
+    def drop_schema(url, schema):
+        with psycopg.connect(url, autocommit=True) as con:
+            con.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
