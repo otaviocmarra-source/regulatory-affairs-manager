@@ -198,6 +198,8 @@ async def handle(request, actor):
             ident = int(params["id"]) if params.get("id") else None
             return await run_in_threadpool(history_page, actor, ident, 250)
         if action == "acessos":
+            if not actor.can_admin:
+                raise PermissionError("As permissões exigem acesso de administração.")
             return await run_in_threadpool(settings_page, actor)
         if action == "exportar":
             report, name = params.get("relatorio", "status"), params.get("formato", "Excel")
