@@ -87,18 +87,12 @@
     "slug": "acessos",
     "title": "Contas, convites, recuperação e permissões",
     "description": "Demonstração narrada em português, com telas reais do sistema e dados fictícios.",
-    "position": 15,
-    "roles": [
-      "Administrador"
-    ]
+    "position": 15
   },
   {
     "slug": "administracao",
     "title": "Administração dos dados e configuração da IA",
     "description": "Demonstração narrada em português, com telas reais do sistema e dados fictícios.",
-    "position": 16,
-    "roles": [
-      "Administrador"
-    ]
+    "position": 16
   }
 ]
