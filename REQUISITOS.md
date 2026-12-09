@@ -17,3 +17,6 @@
 | Radar Regulatório, Jornal ANVISA e monitoramento DOU/GEMAT | Requisitos mantidos. Validação da coleta automática e da publicação periódica em aberto. |
 | Segurança, auditoria e treinamento | Acesso por perfis, auditoria, documentos históricos e Central de Ajuda preservados. |
 | Hospedagem e persistência | Serviço Render e banco Neon existentes. Testes de escrita com informações fictícias ficam fora da base de produção. |
+
+**Evidências de interface.** Capturas feitas com dados fictícios em base isolada do ambiente
+principal. [Editor visual](docs/evidencias/editor-estrutura.png) e [Painel de Supervisor](docs/evidencias/painel-supervisor.png).
