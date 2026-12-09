@@ -232,17 +232,20 @@ def valid_url(url):
         raise ValueError("Informe um endereço HTTPS válido.")
 
 
-def save_record(table_name, current, record, fields, message="Registro salvo.", prepare=None):
+def save_record(table_name, current, record, fields, message="Registro salvo.", prepare=None, *,
+                expected=None, on_saved=None):
     try:
         required(record, fields)
         if prepare:
             prepare(record)
-        db.save(table_name, record, current.get("id"))
+        db.save(table_name, record, current.get("id"), expected=expected)
     except ValueError as exc:
         st.error(str(exc))
     except db.INTEGRITY_ERRORS:
         st.error("O registro viola uma regra de cadastro. Confira se o código, a versão ou a combinação de campos já existe.")
     else:
+        if on_saved:
+            on_saved()
         flash(message)
 
 

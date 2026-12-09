@@ -125,7 +125,7 @@ def rows(query, params=()):
         return [dict(row) for row in con.execute(query, params)]
 
 
-def save_into(con, table, record, record_id=None):
+def save_into(con, table, record, record_id=None, *, expected=None):
     columns = TABLES[table]
     if set(record) != set(columns):
         raise ValueError("O registro possui campos incompletos.")
@@ -133,6 +133,18 @@ def save_into(con, table, record, record_id=None):
     if record_id is None:
         marks = ", ".join("?" for _ in columns)
         return con.execute(f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({marks}) RETURNING id", values).fetchone()[0]
+    filters = ["id = ?"]
+    params = [record_id]
+    if expected is not None:
+        if set(expected) != set(columns):
+            raise ValueError("Abra novamente o cadastro antes de salvar.")
+        for column in columns:
+            previous = expected[column]
+            if previous is None:
+                filters.append(f"{column} IS NULL")
+            else:
+                filters.append(f"{column} = ?")
+                params.append(previous)
     if table == "laws":
         current = con.execute("SELECT * FROM laws WHERE id = ?", (record_id,)).fetchone()
         if current and any(current[col] != record[col] for col in columns):
@@ -141,14 +153,17 @@ def save_into(con, table, record, record_id=None):
                 (record_id, timestamp(), json.dumps(dict(current), ensure_ascii=False)),
             )
     assignments = ", ".join(f"{col} = ?" for col in columns)
-    updated = con.execute(f"UPDATE {table} SET {assignments} WHERE id = ?", (*values, record_id))
+    condition = " AND ".join(filters)
+    updated = con.execute(f"UPDATE {table} SET {assignments} WHERE {condition}", (*values, *params))
     if updated.rowcount != 1:
+        if expected is not None and con.execute(f"SELECT 1 FROM {table} WHERE id = ?", (record_id,)).fetchone():
+            raise ValueError("Outra pessoa atualizou este cadastro. Cancele a edição para conferir a versão atual e reaplique suas mudanças.")
         raise ValueError("O cadastro não está mais disponível. Abra um registro atualizado.")
     con.execute("DELETE FROM demo_records WHERE entity = ? AND record_id = ?", (table, record_id))
     return record_id
 
 
-def save(table, record, record_id=None):
+def save(table, record, record_id=None, *, expected=None):
     with connect() as con:
         lock_write(con, f"record:{table}:{record_id}")
         if table == "activities" and record["process_id"]:
@@ -165,7 +180,7 @@ def save(table, record, record_id=None):
             ).fetchone()
             if not version or version["product_id"] != record["product_id"] or version["kind"] != "Rotulagem":
                 raise ValueError("Vincule uma versão de rotulagem do produto selecionado.")
-        return save_into(con, table, record, record_id)
+        return save_into(con, table, record, record_id, expected=expected)
 
 
 VERSION_QUERY = """

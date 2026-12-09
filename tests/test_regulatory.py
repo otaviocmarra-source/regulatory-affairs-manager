@@ -99,6 +99,16 @@ class LocalTests(unittest.TestCase):
             db.save("manufacturers", row, -1)
         self.assertEqual(db.rows("SELECT * FROM manufacturers ORDER BY id")[0], existing)
 
+    def test_stale_edit_does_not_overwrite_a_saved_change(self):
+        existing = db.rows("SELECT * FROM manufacturers ORDER BY id")[0]
+        expected = {key: existing[key] for key in db.TABLES["manufacturers"]}
+        db.save("manufacturers", expected | {"site": "Endereço fictício atualizado"}, existing["id"], expected=expected)
+        with self.assertRaisesRegex(ValueError, "Outra pessoa atualizou"):
+            db.save("manufacturers", expected | {"notes": "Edição desatualizada"}, existing["id"], expected=expected)
+        current = db.rows("SELECT * FROM manufacturers WHERE id = ?", (existing["id"],))[0]
+        self.assertEqual(current["site"], "Endereço fictício atualizado")
+        self.assertEqual(current["notes"], expected["notes"])
+
     def test_pdf_and_word_keep_zero_values(self):
         groups = {"Indicadores": ({"open": "Abertos", "missing": "Pendentes"}, [{"open": 0, "missing": ""}])}
         output = PdfReader(BytesIO(pdf("Relatório fictício", groups))).pages[0].extract_text()

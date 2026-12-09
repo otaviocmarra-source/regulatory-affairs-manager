@@ -17,25 +17,48 @@ def open_prerequisite(page, label, **filters):
 
 
 def record_form(table, current, fields, prefix, required, prepare=None):
-    with st.form(f"{prefix}_{current.get('id', 'new')}"):
+    ident = current.get("id")
+    baseline_key = f"ram_edit_baseline_{prefix}"
+    revision_key = f"ram_form_revision_{prefix}"
+    baseline = st.session_state.get(baseline_key)
+    if ident is None:
+        st.session_state.pop(baseline_key, None)
+    elif not baseline or baseline["id"] != ident:
+        st.session_state[baseline_key] = dict(current)
+    original = st.session_state.get(baseline_key)
+    expected = {key: original[key] for key in db.TABLES[table]} if original else None
+    shown = original or current
+    revision = st.session_state.get(revision_key, 0)
+
+    def reset_editor():
+        st.session_state.pop(baseline_key, None)
+        st.session_state[revision_key] = revision + 1
+
+    with st.form(f"{prefix}_{ident}_{revision}"):
         columns = st.columns(2)
         values = {}
         for index, (key, label, kind, options) in enumerate(fields):
             with columns[index % 2]:
                 if kind == "date":
-                    value = ui.date_input(label, current, key)
+                    value = ui.date_input(label, shown, key)
                 elif kind == "select":
-                    value = ui.select_value(label, options, current, key)
+                    value = ui.select_value(label, options, shown, key)
                 elif kind in ("fk", "optional_fk"):
-                    match = ui.record_picker(label, options[0], options[1], f"{prefix}_{key}_{current.get('id')}",
-                                             selected=current.get(key), placeholder="Opcional" if kind == "optional_fk" else None)
+                    match = ui.record_picker(label, options[0], options[1], f"{prefix}_{key}_{ident}_{revision}",
+                                             selected=shown.get(key), placeholder="Opcional" if kind == "optional_fk" else None)
                     value = match["id"] if match else None
                 else:
-                    value = ui.text_input(label, current, key, area=kind == "area",
+                    value = ui.text_input(label, shown, key, area=kind == "area",
                                           max_chars=2500 if kind == "area" else 500)
                 values[key] = value
-        if st.form_submit_button("Salvar registro", type="primary"):
-            ui.save_record(table, current, values, required, prepare=prepare)
+        save, cancel = st.columns(2)
+        saved = save.form_submit_button("Salvar alterações" if ident else "Salvar registro", type="primary")
+        cancelled = cancel.form_submit_button("Cancelar")
+    if cancelled:
+        reset_editor()
+        ui.flash("Alterações descartadas.")
+    if saved:
+        ui.save_record(table, current, values, required, prepare=prepare, expected=expected, on_saved=reset_editor)
 
 
 def panel(title, description, records, columns, formatter, prefix, can_edit, editor, *, hide_table=False):
@@ -43,7 +66,7 @@ def panel(title, description, records, columns, formatter, prefix, can_edit, edi
     if not hide_table:
         ui.table(records, columns)
     if can_edit:
-        with st.expander("Cadastrar ou editar", expanded=not records):
+        with st.expander("Cadastrar ou editar", expanded=True):
             current = ui.edit_picker(records, formatter, f"{prefix}_edit")
             editor(current)
 
@@ -79,7 +102,7 @@ def products(can_edit, admin, account_name):
                 else:
                     st.info("Solicite ao administrador acesso a um produto para editar seu cadastro.")
             else:
-                with st.expander("Cadastrar ou editar produto", expanded=not products):
+                with st.expander("Cadastrar ou editar produto", expanded=True):
                     if admin:
                         current = ui.edit_picker(products, lambda r: f'{r["code"]} · {r["name"]}', "product_edit")
                     elif not products:
@@ -101,7 +124,7 @@ def products(can_edit, admin, account_name):
         ui.table(makers, {"name": "Razão social do fabricante", "country": "País", "identifier": "Identificador",
                          "site": "Unidade fabril", "contact": "Contato", "notes": "Observações"})
         if admin:
-            with st.expander("Cadastrar ou editar fabricante", expanded=not makers):
+            with st.expander("Cadastrar ou editar fabricante", expanded=True):
                 current = ui.edit_picker(makers, lambda r: r["name"], "manufacturer_edit")
                 record_form("manufacturers", current, (
                     field("name", "Razão social do fabricante *"), field("country", "País *"),
