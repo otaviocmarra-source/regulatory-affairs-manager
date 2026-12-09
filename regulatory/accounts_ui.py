@@ -97,7 +97,7 @@ def administration(user):
     ui.heading("Gerenciar acessos", "Cadastre contas individuais, atribua perfis e autorize o acesso por produto.")
     accounts = db.rows("SELECT id, username, display_name, role, active FROM accounts ORDER BY username")
     ui.table(accounts, {"username": "Usuário", "display_name": "Nome", "role": "Perfil", "active": "Conta ativa"})
-    create, edit, audit = st.tabs(["Criar conta", "Permissões e credenciais", "Histórico de contas"])
+    create, edit, audit = st.tabs(["Criar conta", "Permissões e credenciais", "Histórico de contas"], key="accounts_tabs", on_change="rerun")
     with create:
         with st.form("create_account", clear_on_submit=True):
             username = st.text_input("Usuário ou e-mail *", max_chars=100)

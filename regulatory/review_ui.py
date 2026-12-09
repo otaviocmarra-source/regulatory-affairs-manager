@@ -23,7 +23,7 @@ def download_results(points, title="Relatório técnico-regulatório"):
 
 def page(can_run, can_review, user):
     ui.heading("Revisão técnico-regulatória", "Analise versões, rastreie as evidências e registre o parecer de resolução.")
-    run_tab, review_tab = st.tabs(["Nova análise", "Histórico e apontamentos"])
+    run_tab, review_tab = st.tabs(["Nova análise", "Histórico e apontamentos"], key="review_tabs", on_change="rerun")
     with run_tab:
         if can_run:
             new_analysis(user)

@@ -150,7 +150,7 @@ def dossiers(can_edit, can_review, account_name):
     chapter_id = chapter["id"]
     if chapter["notes"]:
         st.text(chapter["notes"])
-    checklist_tab, annex_tab, settings_tab = st.tabs(["Checklist", "Anexos", "Configuração"])
+    checklist_tab, annex_tab, settings_tab = st.tabs(["Checklist", "Anexos", "Configuração"], key="dossier_tabs", on_change="rerun")
     current_items = [r for r in items if r["chapter_id"] == chapter_id]
     with checklist_tab:
         ui.table(current_items, {"title": "Item", "reference": "Referência", "status": "Status", "reviewer": "Revisor", "notes": "Parecer"})
@@ -216,7 +216,7 @@ def comparison(can_run, can_review, account_name):
     if not product:
         return
     product_id = product["id"]
-    compare_tab, review_tab = st.tabs(["Nova comparação", "Divergências registradas"])
+    compare_tab, review_tab = st.tabs(["Nova comparação", "Divergências registradas"], key="comparison_tabs", on_change="rerun")
     with compare_tab:
         st.caption("A comparação local busca campos rotulados nos textos extraídos. Use as versões da mesma variante. "
                    "Campos ausentes, ambíguos, digitalizados ou em texto livre precisam de conferência manual.")

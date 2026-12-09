@@ -26,7 +26,7 @@ def page(can_edit, can_review, user):
         """SELECT c.*, pr.subject AS process FROM communications c LEFT JOIN processes pr ON pr.id = c.process_id
            WHERE c.product_id = ? ORDER BY c.occurred DESC, c.id DESC""", (product_id,)
     )
-    draft, received, history = st.tabs(["Elaborar e-mail", "Registrar resposta", "Histórico e pendências"])
+    draft, received, history = st.tabs(["Elaborar e-mail", "Registrar resposta", "Histórico e pendências"], key="communication_tabs", on_change="rerun")
     if can_edit or can_review:
         with draft:
             planner(product, processes, mapping, key, user)

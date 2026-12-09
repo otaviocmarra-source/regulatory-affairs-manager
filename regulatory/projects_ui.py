@@ -13,7 +13,7 @@ def page(can_edit):
     if not product:
         return
     projects = db.rows("SELECT * FROM projects WHERE product_id = ? ORDER BY id DESC", (product["id"],))
-    projects_tab, activities_tab = st.tabs(["Projetos regulatórios", "Atividades e pendências"])
+    projects_tab, activities_tab = st.tabs(["Projetos regulatórios", "Atividades e pendências"], key="project_tabs", on_change="rerun")
     with projects_tab:
         ui.table(projects, {"name": "Projeto", "status": "Status", "owner": "Responsável", "started": "Início",
                             "deadline": "Prazo", "objective": "Objetivo"}, "Nenhum projeto deste produto.")

@@ -54,7 +54,7 @@ def manufacturers():
 
 def products(can_edit, admin, account_name):
     ui.heading("Produtos e fabricantes", "Mantenha o portfólio de classes III e IV e os dados dos estabelecimentos fabris.")
-    products_tab, manufacturers_tab = st.tabs(["Produtos", "Fabricantes"])
+    products_tab, manufacturers_tab = st.tabs(["Produtos", "Fabricantes"], key="product_tabs", on_change="rerun")
     makers = manufacturers()
     with products_tab:
         products = ui.product_list()
@@ -144,7 +144,7 @@ def requirements(can_edit):
            JOIN products p ON p.id = pr.product_id""", "p.id", suffix="ORDER BY r.due, r.id"
     )
     ui.heading("Exigências e prazos", "Gerencie respostas e consulte a agenda de vencimentos regulatórios.")
-    tasks, agenda = st.tabs(["Exigências", "Agenda regulatória"])
+    tasks, agenda = st.tabs(["Exigências", "Agenda regulatória"], key="deadline_tabs", on_change="rerun")
     with tasks:
         for row in records:
             row["due_display"] = ui.friendly_date(row["due"])
