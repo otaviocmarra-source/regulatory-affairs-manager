@@ -69,8 +69,8 @@ def pdf(title, groups):
         for number, row in enumerate(rows, 1):
             contents.append(Paragraph(f"Registro {number}", style["Heading3"]))
             for key, label in columns.items():
-                value = str(row.get(key, "") or "—")
-                text = pdf_markup(value)
+                value = row.get(key)
+                text = pdf_markup("—" if value in (None, "") else value)
                 contents.append(Paragraph(f"<b>{escape(label)}</b> — {text}", style["ReportText"]))
             contents.append(Spacer(1, 7))
 
@@ -99,7 +99,8 @@ def word(title, groups):
             for key, label in columns.items():
                 paragraph = document.add_paragraph()
                 paragraph.add_run(f"{label} — ").bold = True
-                paragraph.add_run(printable(str(row.get(key, "") or "—")))
+                value = row.get(key)
+                paragraph.add_run(printable("—" if value in (None, "") else str(value)))
     document.save(stream)
     return stream.getvalue()
 

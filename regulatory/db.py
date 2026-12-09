@@ -141,7 +141,9 @@ def save_into(con, table, record, record_id=None):
                 (record_id, timestamp(), json.dumps(dict(current), ensure_ascii=False)),
             )
     assignments = ", ".join(f"{col} = ?" for col in columns)
-    con.execute(f"UPDATE {table} SET {assignments} WHERE id = ?", (*values, record_id))
+    updated = con.execute(f"UPDATE {table} SET {assignments} WHERE id = ?", (*values, record_id))
+    if updated.rowcount != 1:
+        raise ValueError("O cadastro não está mais disponível. Abra um registro atualizado.")
     con.execute("DELETE FROM demo_records WHERE entity = ? AND record_id = ?", (table, record_id))
     return record_id
 

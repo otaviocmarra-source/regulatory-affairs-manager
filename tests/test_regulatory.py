@@ -80,6 +80,32 @@ class LocalTests(unittest.TestCase):
         review.review_point(item["id"], "Aceito", None, "Fictício", "Confirmação simulada.")
         self.assertEqual(db.rows("SELECT action FROM analysis_events")[0]["action"].split(" · ")[0], "Aceito")
 
+    def test_analysis_preserves_process_and_previous_analysis_scope(self):
+        processes = db.rows("SELECT id, product_id FROM processes ORDER BY id")
+        first = processes[0]
+        other = next(item for item in processes if item["product_id"] != first["product_id"])
+        run = review.save_run(first["product_id"], review.MODES[3], "", [], [], "Revisão local", None,
+                              "Pessoa fictícia", [], None, first["id"])
+        for prior, process in ((None, first["id"]), (run, other["id"])):
+            with self.subTest(prior=prior, process=process), self.assertRaises(ValueError):
+                review.save_run(other["product_id"], review.MODES[3], "", [], [], "Revisão local", None,
+                                "Pessoa fictícia", [], prior, process)
+        self.assertEqual(len(db.rows("SELECT id FROM analysis_runs")), 1)
+
+    def test_edit_of_deleted_record_reports_that_it_is_unavailable(self):
+        existing = db.rows("SELECT * FROM manufacturers ORDER BY id")[0]
+        row = {key: existing[key] for key in db.TABLES["manufacturers"]}
+        with self.assertRaisesRegex(ValueError, "não está mais disponível"):
+            db.save("manufacturers", row, -1)
+        self.assertEqual(db.rows("SELECT * FROM manufacturers ORDER BY id")[0], existing)
+
+    def test_pdf_and_word_keep_zero_values(self):
+        groups = {"Indicadores": ({"open": "Abertos", "missing": "Pendentes"}, [{"open": 0, "missing": ""}])}
+        output = PdfReader(BytesIO(pdf("Relatório fictício", groups))).pages[0].extract_text()
+        self.assertIn("Abertos — 0", output)
+        document = Document(BytesIO(word("Relatório fictício", groups)))
+        self.assertIn("Abertos — 0", [paragraph.text for paragraph in document.paragraphs])
+
     def test_authorization_and_account_revocation(self):
         auth.bootstrap("ficticio-teste-" * 3, "adm_demo", "Administradora fictícia", "senha de teste 42")
         user = auth.authenticate("ADM_DEMO", "senha de teste 42")

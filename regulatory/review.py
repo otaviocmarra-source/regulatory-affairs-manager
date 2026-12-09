@@ -323,6 +323,14 @@ def save_run(product_id, mode, instruction, sources, limitations, engine, user, 
     ]
     with db.connect() as con:
         db.lock_write(con, f"analysis:{product_id}")
+        if process is not None and not con.execute(
+            "SELECT 1 FROM processes WHERE id = ? AND product_id = ?", (process, product_id)
+        ).fetchone():
+            raise ValueError("Selecione um processo vinculado ao produto da análise.")
+        if prior is not None and not con.execute(
+            "SELECT 1 FROM analysis_runs WHERE id = ? AND product_id = ?", (prior, product_id)
+        ).fetchone():
+            raise ValueError("Selecione uma análise anterior do mesmo produto.")
         row = con.execute(
             """INSERT INTO analysis_runs(product_id, mode, instruction, sources, limitations, engine, author_id,
                analyst, prior_id, process_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",

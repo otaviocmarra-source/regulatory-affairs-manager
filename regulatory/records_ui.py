@@ -1,5 +1,5 @@
 import json
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 import streamlit as st
 
@@ -9,6 +9,11 @@ from regulatory.templates import CERT_STATUS, LABEL_STATUS, LAW_STATUS, PROCESS_
 
 def field(field_id, label, kind="text", options=None):
     return field_id, label, kind, options
+
+
+def open_prerequisite(page, label, **filters):
+    query = urlencode({"pagina": page, **filters})
+    st.html(f'<a class="ram-textlink" href="?{ui.h(query)}" target="_self">{ui.h(label)}{ui.icon("arrow_forward")}</a>')
 
 
 def record_form(table, current, fields, prefix, required, prepare=None):
@@ -68,7 +73,11 @@ def products(can_edit, admin, account_name):
                             "manufacturer": "Fabricante", "status": "Status", "owner": "Responsável"})
         if can_edit:
             if not makers:
-                st.info("Cadastre um fabricante na aba Fabricantes para vincular o primeiro produto.")
+                if admin:
+                    st.info("Cadastre um fabricante para vincular o primeiro produto.")
+                    open_prerequisite("produtos", "Cadastrar fabricante", product_tabs="Fabricantes")
+                else:
+                    st.info("Solicite ao administrador acesso a um produto para editar seu cadastro.")
             else:
                 with st.expander("Cadastrar ou editar produto", expanded=not products):
                     if admin:
@@ -119,6 +128,8 @@ def processes(can_edit):
     def editor(current):
         if not catalog:
             st.info("Cadastre um produto para vincular o processo.")
+            if ui.SCOPE.get() is None:
+                open_prerequisite("produtos", "Cadastrar produto", product_tabs="Produtos")
             return
         record_form("processes", current, (
             field("product_id", "Produto *", "fk", (catalog, lambda r: f'{r["code"]} · {r["name"]}')),
@@ -158,6 +169,7 @@ def requirements(can_edit):
             with st.expander("Cadastrar ou editar exigência", expanded=not records):
                 if not processes:
                     st.info("Cadastre um processo para vincular a exigência.")
+                    open_prerequisite("processos", "Abrir cadastro de processos")
                 else:
                     current = ui.edit_picker(records, lambda r: r["title"], "requirement_edit")
                     record_form("requirements", current, (
@@ -198,6 +210,7 @@ def certificates(can_edit):
     def editor(current):
         if not makers:
             st.info("Cadastre um fabricante para vincular o certificado.")
+            open_prerequisite("produtos", "Cadastrar fabricante", product_tabs="Fabricantes")
             return
         record_form("certificates", current, (
             field("manufacturer_id", "Fabricante *", "fk", (makers, lambda r: r["name"])),
