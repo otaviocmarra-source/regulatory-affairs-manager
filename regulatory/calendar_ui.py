@@ -48,8 +48,8 @@ def month_markup(year, month, events):
 
 
 def page(can_edit=False):
-    st.subheader("Calendário regulatório")
-    st.caption("Consulte os prazos registrados em exigências, fichas ANVISA, CBPF e atividades.")
+    ui.section("calendar_title", "Calendário regulatório")
+    ui.section("calendar_description", "Consulte os prazos registrados em exigências, fichas ANVISA, CBPF e atividades.", caption=True)
     today = selected_day()
     left, middle, right = st.columns(3)
     view = left.selectbox("Visualização", ("Anual", "Mensal", "Semanal", "Lista"))

@@ -5,7 +5,7 @@ import psycopg
 import streamlit as st
 
 from regulatory import accounts_ui, ai, assistant_ui, auth, chatgpt_ui, communications_ui, db, documents_ui, forms_ui
-from regulatory import lifecycle_ui, projects_ui, records_ui, review_ui, training_ui, ui
+from regulatory import lifecycle_ui, page_editor_ui, projects_ui, records_ui, review_ui, supervisor_ui, training_ui, ui
 
 st.set_page_config(page_title="Regulatory Affairs Manager", page_icon="⚕️",
                    layout="wide", initial_sidebar_state="auto")
@@ -42,7 +42,7 @@ can_edit = user is None or user.can_edit
 can_review = user is None or user.can_review
 admin = user is None or user.can_admin
 name = user.name if user else ""
-route = ui.navigation()
+route = ui.navigation(user)
 if user:
     accounts_ui.sidebar(user)
 else:
@@ -54,9 +54,20 @@ notice = st.session_state.pop("ram_flash", "")
 if notice:
     st.success(notice)
 
-if route in {"dados", "ia", "acessos", "configuracoes"} and not admin:
+if route in {"dados", "ia", "acessos", "configuracoes", "supervisor"} and not admin:
     ui.heading("Acesso restrito", "Esta área requer permissão de administração.")
     st.stop()
+
+ui.SUPERVISOR_PREVIEW.set(False)
+ui.SUPERVISOR_PAGE_DRAFT.set(None)
+ui.EDIT_METADATA.set(None)
+edit_tools = None
+if ui.SUPERVISOR_MODE.get():
+    ui.EDIT_METADATA.set({})
+    page_editor_ui.prepare(route, user)
+    edit_tools = st.container()
+    st.divider()
+ui.HEADING_OVERRIDE.set(ui.PAGE_NAMES.get().get(route, {}))
 
 if route == "painel":
     ui.dashboard(can_edit)
@@ -68,6 +79,8 @@ elif route == "projetos":
     projects_ui.page(can_edit)
 elif route == "prazos":
     records_ui.requirements(can_edit)
+elif route == "supervisor" and user:
+    supervisor_ui.page(user)
 elif route == "configuracoes":
     records_ui.settings()
 elif route == "chatgpt":
@@ -100,6 +113,13 @@ elif route == "acessos" and user:
     accounts_ui.administration(user)
 elif route == "ajuda":
     training_ui.page(user)
-elif route == "relatorios":
+elif route in {"relatorios", "status_report"}:
     from regulatory import reports_ui
-    reports_ui.page()
+    if route == "status_report":
+        reports_ui.status_report()
+    else:
+        reports_ui.page()
+
+if edit_tools is not None:
+    with edit_tools:
+        page_editor_ui.render(route, user)

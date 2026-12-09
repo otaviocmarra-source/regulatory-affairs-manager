@@ -6,10 +6,11 @@ import time
 
 import requests
 
-from regulatory import assistant_provider, auth, db, siwc
+from regulatory import assistant_provider, budget, db, siwc
 
 
 def catalog(user):
+    budget.require_inference()
     settings = siwc.client()
     token = siwc.access_token(user, settings)
     try:
@@ -96,6 +97,7 @@ def stream_text(response, *, deadline):
 
 
 def run(user, model, prompt, *, purpose, consent, synthetic, max_input=12000):
+    budget.require_inference()
     if not consent or not synthetic:
         raise siwc.SignInError("Autorize expressamente o envio de dados fictícios antes da chamada.")
     if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,140}", model):
@@ -110,6 +112,8 @@ def run(user, model, prompt, *, purpose, consent, synthetic, max_input=12000):
         with requests.post(siwc.RESOURCE + "/responses", headers={"Authorization": "Bearer " + token,
                                                                 "Accept": "text/event-stream"},
                            json=payload, allow_redirects=False, timeout=(5, 30), stream=True) as response:
+            if response.status_code in (402, 429):
+                raise siwc.SignInError("O limite do plano foi atingido. O processamento externo foi interrompido. Use o modo local.")
             if response.status_code != 200:
                 raise siwc.SignInError("A OpenAI recusou a chamada do plano. Confira a autorização e os limites no ChatGPT.")
             output = stream_text(response, deadline=time.monotonic() + 55)

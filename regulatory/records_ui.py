@@ -3,7 +3,7 @@ from urllib.parse import urlencode, urlsplit
 
 import streamlit as st
 
-from regulatory import anvisa, anvisa_ui, assistant_ui, calendar_ui, db, form_config, forms_ui, knowledge, lifecycle_ui, portfolio_ui, ui
+from regulatory import anvisa, anvisa_ui, assistant_ui, calendar_ui, db, form_config, forms_ui, knowledge, lifecycle_ui, portfolio_ui, record_drafts, ui
 from regulatory.templates import CERT_STATUS, LABEL_STATUS, LAW_STATUS, PROCESS_STATUS, PRODUCT_STATUS, REQUIREMENT_STATUS
 
 
@@ -18,6 +18,8 @@ def open_prerequisite(page, label, **filters):
 
 def record_form(table, current, fields, prefix, required, prepare=None, *, suggestions=None, custom_suggestions=None):
     ident = current.get("id")
+    account = forms_ui.ACTOR.get()
+    subject = f'{table}:{ident or "new"}:{prefix}'
     baseline_key = f"ram_edit_baseline_{prefix}"
     revision_key = f"ram_form_revision_{prefix}"
     baseline = st.session_state.get(baseline_key)
@@ -27,12 +29,22 @@ def record_form(table, current, fields, prefix, required, prepare=None, *, sugge
         st.session_state[baseline_key] = dict(current)
     original = st.session_state.get(baseline_key)
     expected = {key: original[key] for key in db.TABLES[table]} if original else None
-    shown = {**(original or current), **(suggestions or {})}
+    draft = st.session_state.get(f"{baseline_key}_draft_{ident}")
+    if draft is None:
+        draft = record_drafts.load(account, subject)
+        st.session_state[f"{baseline_key}_draft_{ident}"] = draft
+    if draft and draft.get("original") != expected:
+        st.warning("O registro foi alterado depois deste rascunho. Confira os dados da versão atual.")
+        draft = {}
+    elif draft:
+        st.caption("Rascunho privado recuperado. O cadastro só é atualizado ao confirmar.")
+    shown = {**(original or current), **draft.get("values", {}), **(suggestions or {})}
     revision = st.session_state.get(revision_key, 0)
     layout, extra = None, None
     if table in form_config.MODULES:
         forms_ui.open_editor(table, {key: label for key, label, _, _ in fields}, prefix)
         layout, saved_extra = form_config.open_record(table, ident)
+        fields = form_config.ordered_fields(fields, layout.order)
         extra = st.session_state.setdefault(f"{baseline_key}_{ident}_{revision}_{layout.revision}", saved_extra)
 
     def reset_editor():
@@ -42,6 +54,10 @@ def record_form(table, current, fields, prefix, required, prepare=None, *, sugge
     with st.form(f"{prefix}_{ident}_{revision}_{layout.revision if layout else 0}"):
         columns = st.columns(2)
         values = {}
+        if layout:
+            ui.bind_fields(table, ((key, layout.titles.get(key, title),
+                                    f"ram_input_{prefix}_{ident}_{revision}_{layout.revision}_{key}")
+                                   for key, title, *_ in fields))
         for index, (key, label, kind, options) in enumerate(fields):
             if layout:
                 label = layout.titles.get(key, label)
@@ -60,15 +76,31 @@ def record_form(table, current, fields, prefix, required, prepare=None, *, sugge
                                           max_chars=2500 if kind == "area" else 500, widget_key=widget_key)
                 values[key] = value
         custom = forms_ui.render(table, layout, extra, f"{prefix}_{ident}_{revision}_{layout.revision}",
-                                 proposed=custom_suggestions, record_id=ident) if layout else None
+                                 proposed=draft.get("custom", {}) | (custom_suggestions or {}), record_id=ident) if layout else None
         save, cancel = st.columns(2)
         saved = save.form_submit_button("Salvar alterações" if ident else "Salvar cadastro" if layout else "Salvar registro", type="primary")
+        draft_requested = account is not None and save.form_submit_button("Salvar como rascunho", key=f"{prefix}_draft_{ident}_{revision}")
         cancelled = cancel.form_submit_button("Cancelar")
+    if draft_requested:
+        payload = {"original": expected, "values": values, "custom": record_drafts.fields(custom)}
+        record_drafts.save(account, subject, payload)
+        st.session_state[f"{baseline_key}_draft_{ident}"] = payload
+        st.success("Rascunho privado salvo. Anexos novos precisam ser selecionados outra vez antes de confirmar.")
     if cancelled:
         reset_editor()
         ui.flash("Alterações descartadas.")
     if saved:
-        ui.save_record(table, current, values, required, prepare=prepare, expected=expected, on_saved=reset_editor, custom=custom)
+        def finalized():
+            record_drafts.clear(account, subject)
+            st.session_state.pop(f"{baseline_key}_draft_{ident}", None)
+            reset_editor()
+
+        names = {key: layout.titles.get(key, title) if layout else title for key, title, *_ in fields}
+        missing = [names.get(key, key).rstrip(" *") for key in required if not values.get(key)]
+        if missing:
+            st.error("Preencha os campos pendentes: " + ", ".join(missing) + ".")
+        else:
+            ui.save_record(table, current, values, required, prepare=prepare, expected=expected, on_saved=finalized, custom=custom)
 
 
 def panel(title, description, records, columns, formatter, prefix, can_edit, editor, *, hide_table=False):
@@ -415,23 +447,38 @@ def labels(can_edit, can_review, account_name):
         available = [r for r in db.versions(product["id"]) if r["kind"] == "Rotulagem"]
         versions = {v["id"]: ui.version_label(v) for v in available}
         ids = [None, *versions]
-        with st.form(f'labels_form_{product["id"]}_{current.get("id", "new")}'):
+        names = {"presentation": "Apresentação comercial *", "market": "Mercado *", "udi_di": "UDI-DI", "issuer": "Entidade emissora",
+                 "udi_pi": "Elementos UDI-PI", "version_id": "Versão da arte", "status": "Status",
+                 "reviewer": "Responsável pela revisão", "notes": "Observações ou parecer"}
+        form_id = f'labels_form_{product["id"]}_{current.get("id", "new")}'
+        layout, saved_extra = form_config.open_record("labels", current.get("id"))
+        if can_edit:
+            forms_ui.open_editor("labels", names, form_id)
+        displayed = names | layout.titles
+        form_id += f'_{layout.revision}'
+
+        def field_key(field):
+            return f'{form_id}_{field}'
+
+        ui.bind_fields("labels", ((field, displayed[field], field_key(field)) for field in names))
+        with st.form(form_id):
             cols = st.columns(2)
             with cols[0]:
-                presentation = st.text_input("Apresentação comercial *", current.get("presentation", ""), disabled=not can_edit).strip()
-                market = st.text_input("Mercado *", current.get("market", "Brasil"), disabled=not can_edit).strip()
-                di = st.text_input("UDI-DI", current.get("udi_di", ""), max_chars=150, disabled=not can_edit).strip()
+                presentation = st.text_input(displayed["presentation"], current.get("presentation", ""), disabled=not can_edit, key=field_key("presentation")).strip()
+                market = st.text_input(displayed["market"], current.get("market", "Brasil"), disabled=not can_edit, key=field_key("market")).strip()
+                di = st.text_input(displayed["udi_di"], current.get("udi_di", ""), max_chars=150, disabled=not can_edit, key=field_key("udi_di")).strip()
             with cols[1]:
-                issuer = st.text_input("Entidade emissora", current.get("issuer", ""), disabled=not can_edit).strip()
-                pi = st.text_input("Elementos UDI-PI", current.get("udi_pi", ""), disabled=not can_edit).strip()
-                selected = st.selectbox("Versão da arte", ids, index=ids.index(current.get("version_id")) if
+                issuer = st.text_input(displayed["issuer"], current.get("issuer", ""), disabled=not can_edit, key=field_key("issuer")).strip()
+                pi = st.text_input(displayed["udi_pi"], current.get("udi_pi", ""), disabled=not can_edit, key=field_key("udi_pi")).strip()
+                selected = st.selectbox(displayed["version_id"], ids, index=ids.index(current.get("version_id")) if
                                         current.get("version_id") in ids else 0,
-                                        format_func=lambda value: versions.get(value, "Sem arte vinculada"), disabled=not can_edit)
+                                        format_func=lambda value: versions.get(value, "Sem arte vinculada"), disabled=not can_edit, key=field_key("version_id"))
             options = LABEL_STATUS if can_review else [state for state in LABEL_STATUS if state != "Revisado"]
-            status = ui.select_value("Status", options, current, "status")
-            reviewer = st.text_input("Responsável pela revisão", account_name or current.get("reviewer", ""),
-                                     disabled=bool(account_name) or not can_review).strip()
-            notes = st.text_area("Observações ou parecer", current.get("notes", ""), max_chars=3000).strip()
+            status = ui.select_value(displayed["status"], options, current, "status", widget_key=field_key("status"))
+            reviewer = st.text_input(displayed["reviewer"], account_name or current.get("reviewer", ""),
+                                     disabled=bool(account_name) or not can_review, key=field_key("reviewer")).strip()
+            notes = st.text_area(displayed["notes"], current.get("notes", ""), max_chars=3000, key=field_key("notes")).strip()
+            custom = forms_ui.render("labels", layout, saved_extra, form_id + "_custom", read_only=not can_edit, record_id=current.get("id"))
             submitted = st.form_submit_button("Salvar rotulagem", type="primary")
         if submitted:
             if status == "Revisado" and (not reviewer or not selected):
@@ -442,5 +489,5 @@ def labels(can_edit, can_review, account_name):
                 issuer=issuer, udi_di=di, udi_pi=pi, version_id=selected, status=status,
                 reviewer=reviewer if status == "Revisado" else "",
                 review_date=db.today().isoformat() if status == "Revisado" else "", notes=notes),
-                ("presentation", "market"),
+                ("presentation", "market"), custom=custom if can_edit else None,
             )

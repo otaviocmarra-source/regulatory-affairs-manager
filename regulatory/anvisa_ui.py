@@ -3,7 +3,7 @@ import json
 
 import streamlit as st
 
-from regulatory import anvisa, auth, db, documents, export, form_config, forms_ui, lifecycle, portfolio_ui, ui
+from regulatory import anvisa, auth, db, documents, export, form_config, forms_ui, lifecycle, portfolio_ui, record_drafts, ui
 from regulatory.templates import PRODUCT_STATUS
 
 
@@ -116,7 +116,8 @@ def match_id(entries, value, key="label"):
 
 
 def pasted_fields(layout, prefix="anvisa", *, manufacturer=False):
-    custom_labels = forms_ui.aliases(layout)
+    renamed_labels = {key: title for key, title in layout.titles.items() if key in anvisa.LABELS}
+    custom_labels = renamed_labels | forms_ui.aliases(layout)
     title = "Preencher fabricante a partir de uma fonte" if manufacturer else "Preencher a partir da consulta ANVISA"
     parsed_key, ambiguous_key, revision_key = (f"{prefix}_{suffix}" for suffix in ("parsed_fields", "ambiguous_fields", "import_revision"))
     with st.expander(title, expanded=bool(st.session_state.get(parsed_key)), key=f"{prefix}_assist_panel", on_change="rerun"):
@@ -171,6 +172,20 @@ def registration_form(existing, product, makers, admin, actor, parsed, layout, s
     key = f"{mode}_{revision}"
     baseline = st.session_state.setdefault(f"{mode}_baseline", existing)
     base_product = st.session_state.setdefault(f"{mode}_product", product or {})
+    account = forms_ui.ACTOR.get()
+    subject = f'anvisa:{product["id"] if product else "new"}'
+    draft = st.session_state.get(f"{mode}_saved_draft")
+    if draft is None:
+        draft = record_drafts.load(account, subject)
+        st.session_state[f"{mode}_saved_draft"] = draft
+    if draft and draft.get("revision", 0) != baseline.get("revision", 0):
+        st.warning("A ficha foi atualizada depois deste rascunho. Confira a versão atual antes de editar.")
+        draft = {}
+    fresh_import = bool(parsed)
+    draft_values = {} if fresh_import else draft.get("registration", {})
+    draft_product = {} if fresh_import else draft.get("product", {})
+    if draft and not fresh_import:
+        st.caption("Rascunho privado recuperado. Os dados só entram no portfólio depois da confirmação.")
     product_expected = {col: base_product[col] for col in db.TABLES["products"]} if product else None
     extra = st.session_state.setdefault(f"{mode}_extra_{layout.revision}_{revision}", saved_custom)
     def title(field):
@@ -178,7 +193,13 @@ def registration_form(existing, product, makers, admin, actor, parsed, layout, s
 
     def widget_key(field):
         return f"ram_product_{key}_{layout.revision}_{field}"
-    shown = {**baseline, **{k: v for k, v in parsed.items() if k not in ("valid_from", "valid_until")}}
+    standard_bindings = {field: widget_key(field) for field in PRODUCT_LABELS}
+    standard_bindings.update(holder_id=f"{key}_holder", manufacturer_id=f"{key}_manufacturer",
+                             technical_name_id=f"{key}_technical_name", registration_status_id=f"{key}_registration_status")
+    ui.bind_fields("products", ((field, title(field), widget) for field, widget in standard_bindings.items()))
+    shown = {**baseline, **draft_values, **{k: v for k, v in parsed.items() if k not in ("valid_from", "valid_until")}}
+    product_values = base_product | draft_product
+    draft_maker, draft_holder = draft.get("manufacturer") or {}, draft.get("holder") or {}
     if baseline:
         tabular_keys = [k for k in anvisa.DETAIL_FIELDS[3:] if k in parsed]
         tabular_keys += [k for k in anvisa.OPTION_LABELS if k in parsed]
@@ -186,14 +207,17 @@ def registration_form(existing, product, makers, admin, actor, parsed, layout, s
             ui.table([{"field": anvisa.LABELS[k][0], "previous": baseline.get(k) or "—", "proposed": parsed[k]}
                       for k in tabular_keys], {"field": "Campo", "previous": "Valor atual", "proposed": "Valor lido"})
     holder_list = holders() if admin else []
-    holder_default = match_id(holder_list, parsed.get("cnpj"), "cnpj") or baseline.get("holder_id")
+    holder_default = (match_id(holder_list, parsed.get("cnpj"), "cnpj") or match_id(holder_list, parsed.get("holder_name"), "name")
+                      or shown.get("holder_id"))
     holder_match = next((row for row in holder_list if row["id"] == holder_default), None)
     selected_holder = holder_default
     new_holder_fields = None
     new_maker_fields = None
     manufacturer_id = None
     if admin:
-        create_holder = st.checkbox("Cadastrar novo detentor junto com a ficha", key=f"{key}_new_holder")
+        create_holder = st.checkbox("Cadastrar novo detentor junto com a ficha", value=bool(draft_holder), key=f"{key}_new_holder")
+        if parsed.get("holder_name") and not holder_default and not create_holder:
+            st.info("Detentor do texto ainda sem vínculo. Você pode cadastrá-lo nesta ficha quando tiver os dados.")
         if not create_holder:
             holder_match = ui.record_picker(title("holder_id"), holder_list, lambda row: f'{row["name"]} · {row["cnpj"]}',
                                             f"{key}_holder", selected=holder_default, placeholder="Selecione o detentor")
@@ -206,9 +230,11 @@ def registration_form(existing, product, makers, admin, actor, parsed, layout, s
             st.caption(f'{baseline["holder"]} · CNPJ {baseline["cnpj"]} · AFE {baseline["afe"] or "não informada"}')
 
     if not product:
-        create_maker = not makers or st.checkbox("Cadastrar novo fabricante junto com o produto", key=f"{key}_new_maker")
+        manufacturer_id = (match_id(makers, parsed.get("identifier"), "identifier") or match_id(makers, parsed.get("manufacturer"), "name")
+                           or product_values.get("manufacturer_id"))
+        suggestion = bool(draft_maker or parsed.get("manufacturer") and not manufacturer_id)
+        create_maker = not makers or st.checkbox("Cadastrar novo fabricante junto com o produto", value=suggestion, key=f"{key}_new_maker")
         if not create_maker:
-            manufacturer_id = match_id(makers, parsed.get("identifier"), "identifier") or match_id(makers, parsed.get("manufacturer"), "name")
             maker = ui.record_picker(title("manufacturer_id"), makers, lambda row: f'{row["name"]} · {row["country"]}',
                                     f"{key}_manufacturer", selected=manufacturer_id, placeholder="Selecione o fabricante")
             manufacturer_id = maker["id"] if maker else None
@@ -224,43 +250,43 @@ def registration_form(existing, product, makers, admin, actor, parsed, layout, s
     maker_layout, maker_custom = form_config.open_record("manufacturers", None) if create_maker else (None, None)
 
     with st.form(f"{key}_{layout.revision}"):
-        st.subheader("Identificação do dispositivo")
+        ui.section("product_identification", "Identificação do dispositivo")
         left, right = st.columns(2)
-        code = left.text_input(title("code"), value=base_product.get("code", ""), max_chars=100, key=widget_key("code")).strip()
-        name = right.text_input(title("name"), value=parsed.get("name", base_product.get("name", "")), max_chars=240, key=widget_key("name")).strip()
-        classification = anvisa.risk(parsed.get("risk_class", "")) or base_product.get("risk_class")
+        code = left.text_input(title("code"), value=product_values.get("code", ""), max_chars=100, key=widget_key("code")).strip()
+        name = right.text_input(title("name"), value=parsed.get("name", product_values.get("name", "")), max_chars=240, key=widget_key("name")).strip()
+        classification = anvisa.risk(parsed.get("risk_class", "")) or product_values.get("risk_class")
         risks = ["III", "IV"]
         risk = left.selectbox(title("risk_class"), risks, index=risks.index(classification) if classification in risks else None, key=widget_key("risk_class"))
-        category = right.text_input(title("category"), value=base_product.get("category", ""), max_chars=160, key=widget_key("category")).strip()
+        category = right.text_input(title("category"), value=product_values.get("category", ""), max_chars=160, key=widget_key("category")).strip()
         status = left.selectbox(title("status"), PRODUCT_STATUS,
-                                index=PRODUCT_STATUS.index(base_product.get("status", PRODUCT_STATUS[0])), key=widget_key("status"))
-        owner = right.text_input(title("owner"), value=base_product.get("owner", ""), max_chars=240, key=widget_key("owner")).strip()
-        notes = st.text_area(title("notes"), value=base_product.get("notes", ""), max_chars=3500, key=widget_key("notes")).strip()
-        product_record = dict(code=code or base_product.get("code", ""), name=name, risk_class=risk, category=category,
+                                index=PRODUCT_STATUS.index(product_values.get("status", PRODUCT_STATUS[0])), key=widget_key("status"))
+        owner = right.text_input(title("owner"), value=product_values.get("owner", ""), max_chars=240, key=widget_key("owner")).strip()
+        notes = st.text_area(title("notes"), value=product_values.get("notes", ""), max_chars=3500, key=widget_key("notes")).strip()
+        product_record = dict(code=code or product_values.get("code", ""), name=name, risk_class=risk, category=category,
                               manufacturer_id=manufacturer_id, status=status, owner=owner, notes=notes)
         maker_submission = None
         if create_maker:
-            st.subheader("Novo fabricante")
+            ui.section("new_manufacturer", "Novo fabricante")
             left, right = st.columns(2)
             new_maker_fields = dict(
-                name=left.text_input("Razão social do fabricante *", value=parsed.get("manufacturer", ""), max_chars=240).strip(),
-                country=right.text_input("País do fabricante *", value=parsed.get("country", ""), max_chars=100).strip(),
-                identifier=left.text_input("CNPJ ou código único ANVISA", value=parsed.get("identifier", ""), max_chars=60).strip(),
-                site=right.text_input("Endereço da unidade fabril", value=parsed.get("site", ""), max_chars=500).strip(),
+                name=left.text_input("Razão social do fabricante *", value=parsed.get("manufacturer", draft_maker.get("name", "")), max_chars=240).strip(),
+                country=right.text_input("País do fabricante *", value=parsed.get("country", draft_maker.get("country", "")), max_chars=100).strip(),
+                identifier=left.text_input("CNPJ ou código único ANVISA", value=parsed.get("identifier", draft_maker.get("identifier", "")), max_chars=60).strip(),
+                site=right.text_input("Endereço da unidade fabril", value=parsed.get("site", draft_maker.get("site", "")), max_chars=500).strip(),
                 contact="", notes="",
             )
-            maker_submission = forms_ui.render("manufacturers", maker_layout, maker_custom, f"{key}_inline_maker")
+            maker_submission = forms_ui.render("manufacturers", maker_layout, maker_custom, f"{key}_inline_maker", proposed=draft.get("manufacturer_custom", {}))
         if create_holder:
-            st.subheader("Novo detentor")
+            ui.section("new_holder", "Novo detentor")
             left, right = st.columns(2)
             new_holder_fields = dict(
-                name=left.text_input("Razão social do detentor *", value=parsed.get("holder_name", ""), max_chars=240).strip(),
-                cnpj=right.text_input("CNPJ do detentor *", value=parsed.get("cnpj", ""), max_chars=32).strip(),
-                afe=left.text_input("AFE do detentor", value=parsed.get("afe", ""), max_chars=32).strip(),
+                name=left.text_input("Razão social do detentor *", value=parsed.get("holder_name", draft_holder.get("name", "")), max_chars=240).strip(),
+                cnpj=right.text_input("CNPJ do detentor *", value=parsed.get("cnpj", draft_holder.get("cnpj", "")), max_chars=32).strip(),
+                afe=left.text_input("AFE do detentor", value=parsed.get("afe", draft_holder.get("afe", "")), max_chars=32).strip(),
             )
-        st.subheader("Informações do registro ANVISA")
+        ui.section("anvisa_registration", "Informações do registro ANVISA")
         values = {"holder_id": selected_holder}
-        new_technical_name = None
+        new_attributes = {}
         left, right = st.columns(2)
         for column, (kind, label) in zip((left, right), anvisa.OPTION_LABELS.items()):
             entries = options(kind)
@@ -268,30 +294,40 @@ def registration_form(existing, product, makers, admin, actor, parsed, layout, s
             selected = match_id(entries, unmatched)
             with column:
                 row = ui.record_picker(layout.titles.get(f"{kind}_id", label), entries, lambda option: option["label"], f"{key}_{kind}",
-                                       selected=selected or (None if unmatched else baseline.get(f"{kind}_id")),
+                                       selected=selected or (None if unmatched else shown.get(f"{kind}_id")),
                                        placeholder="Não informado")
                 if unmatched and selected is None:
-                    st.caption(f'Na fonte consta “{unmatched}”. Use um atributo cadastrado após conferir o valor.')
-                    if admin and kind == "technical_name" and not row and st.checkbox("Cadastrar o nome técnico identificado"):
-                        new_technical_name = unmatched
+                    st.caption(f'Na fonte consta “{unmatched}”. O vínculo pode ser preenchido mais tarde.')
+                    if admin and not row and st.checkbox(f"Cadastrar opção de {label.lower()}", key=f"{key}_new_option_{kind}"):
+                        replacement = st.text_input(f"Nova opção de {label.lower()}", value=unmatched,
+                                                    max_chars=160, key=f"{key}_option_name_{kind}")
+                        new_attributes[kind] = replacement
                 values[f"{kind}_id"] = row["id"] if row else None
         left, right = st.columns(2)
         values["registration_number"] = left.text_input(title("registration_number"), value=shown.get("registration_number", ""), max_chars=22, key=widget_key("registration_number"))
         values["process_number"] = right.text_input(title("process_number"), value=shown.get("process_number", ""),
                                                     placeholder="00000.000000/0000-00", max_chars=24, key=widget_key("process_number"))
         for column, field, label in ((left, "valid_from", "Início da vigência"), (right, "valid_until", "Vencimento do registro")):
-            default = parsed.get(field) or (ui.friendly_date(baseline[field]) if baseline.get(field) else "")
+            default = parsed.get(field) or draft_values.get(field) or (ui.friendly_date(baseline[field]) if baseline.get(field) else "")
             values[field] = column.text_input(layout.titles.get(field, label), value=default, placeholder="DD/MM/AAAA", max_chars=32, key=widget_key(field))
         values["official_url"] = st.text_input(title("official_url"), value=shown.get("official_url", ""), max_chars=1000, key=widget_key("official_url"))
-        st.subheader("Modelos e apresentações comerciais")
+        ui.section("commercial_models", "Modelos e apresentações comerciais")
         values["models"] = st.text_area(title("models"), value=shown.get("models", ""), max_chars=10000, key=widget_key("models"))
-        st.subheader("Documentações relacionadas")
+        ui.section("related_documents", "Documentações relacionadas")
         values["ifu_dispatches"] = st.text_area(title("ifu_dispatches"),
                                                value=shown.get("ifu_dispatches", ""), max_chars=10000, key=widget_key("ifu_dispatches"))
         extra_submission = forms_ui.render("products", layout, extra, f"{key}_{layout.revision}",
-                                           proposed=parsed, record_id=product["id"] if product else None)
+                                           proposed=parsed or draft.get("custom", {}), record_id=product["id"] if product else None)
         saved = st.form_submit_button("Confirmar e salvar cadastro" if parsed else "Salvar cadastro", type="primary")
+        draft_requested = account is not None and st.form_submit_button("Salvar como rascunho")
         reset = st.form_submit_button("Cancelar alterações")
+    if draft_requested:
+        payload = {"revision": baseline.get("revision", 0), "product": product_record, "registration": values,
+                   "manufacturer": new_maker_fields, "holder": new_holder_fields, "custom": record_drafts.fields(extra_submission),
+                   "manufacturer_custom": record_drafts.fields(maker_submission)}
+        record_drafts.save(account, subject, payload)
+        st.session_state[f"{mode}_saved_draft"] = payload
+        st.success("Rascunho privado salvo. Anexos novos precisam ser selecionados novamente antes de confirmar.")
     if reset:
         st.session_state.pop(f"{mode}_product", None)
         st.session_state.pop(f"{mode}_baseline", None)
@@ -300,20 +336,21 @@ def registration_form(existing, product, makers, admin, actor, parsed, layout, s
         st.rerun()
     if saved:
         try:
-            if product_record:
-                ui.required(product_record, ("name", "risk_class"))
-                if not new_maker_fields and not manufacturer_id:
-                    raise ValueError("Selecione um fabricante legal.")
+            missing = [title(field).rstrip(" *") for field in ("name", "risk_class") if not product_record[field]]
+            if not new_maker_fields and not manufacturer_id:
+                missing.append("Fabricante legal")
             if new_maker_fields:
-                ui.required(new_maker_fields, ("name", "country"))
-            if parsed.get("holder_name") and not selected_holder and not new_holder_fields:
-                raise ValueError("Selecione o detentor identificado ou confirme a criação do cadastro correspondente.")
-            if (parsed.get("technical_name") and not values["technical_name_id"] and not new_technical_name
-                    or parsed.get("registration_status") and not values["registration_status_id"]):
-                raise ValueError("Cadastre ou selecione os atributos identificados. Para salvar um rascunho sem esses atributos, limpe a leitura.")
+                missing.extend(label for field, label in (("name", "Razão social do fabricante"), ("country", "País do fabricante"))
+                               if not new_maker_fields[field])
+            if new_holder_fields:
+                missing.extend(label for field, label in (("name", "Razão social do detentor"), ("cnpj", "CNPJ do detentor"))
+                               if not new_holder_fields[field])
+            if missing:
+                raise ValueError("Preencha os campos pendentes: " + ", ".join(missing) + ". Você pode salvar como rascunho.")
             anvisa.save_registration(values, actor, product_id=product["id"] if product else None,
                                      revision=baseline.get("revision", 0), product=product_record, manufacturer=new_maker_fields,
-                                     holder=new_holder_fields, new_technical_name=new_technical_name,
+                                     holder=new_holder_fields, new_technical_name=new_attributes.get("technical_name"),
+                                     new_registration_status=new_attributes.get("registration_status"),
                                      source="Texto da consulta" if parsed else "Manual", scope=ui.SCOPE.get(),
                                      product_expected=product_expected, custom=extra_submission,
                                      manufacturer_custom=maker_submission)
@@ -322,6 +359,8 @@ def registration_form(existing, product, makers, admin, actor, parsed, layout, s
         except db.INTEGRITY_ERRORS:
             st.error("Confira se o código, o número ANVISA ou o CNPJ já estão cadastrados. Nenhuma alteração foi gravada.")
         else:
+            record_drafts.clear(account, subject)
+            st.session_state.pop(f"{mode}_saved_draft", None)
             st.session_state.pop(f"{mode}_baseline", None)
             st.session_state.pop(f"{mode}_product", None)
             st.session_state.pop("anvisa_parsed_fields", None)

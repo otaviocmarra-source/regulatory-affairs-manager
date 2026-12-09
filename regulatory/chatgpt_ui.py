@@ -3,7 +3,7 @@ from zoneinfo import ZoneInfo
 
 import streamlit as st
 
-from regulatory import assistant_ui, chatgpt_mcp, siwc, siwc_web, ui
+from regulatory import assistant_ui, budget, chatgpt_mcp, siwc, siwc_web, ui
 
 
 def identity(user):
@@ -23,7 +23,9 @@ def identity(user):
         ui.render_html(ui.chatgpt_sign_in_link())
         return
     st.text("Identidade vinculada" + (f' · {linked["email"]}' if linked["email"] else ""))
-    if not settings.plan_enabled:
+    if not budget.inference_allowed():
+        st.caption(budget.BLOCKED)
+    elif not settings.plan_enabled:
         st.caption("A identidade foi vinculada. O uso da assinatura no site ainda precisa de habilitação separada da OpenAI.")
     elif linked["plan"]:
         st.success("O uso do plano foi autorizado. Confira os modelos e limites no Assistente Regulatório.")
@@ -44,7 +46,7 @@ def page(user):
     st.link_button("Abrir Assistente Regulatório IA", "?pagina=assistente")
     if user:
         identity(user)
-        with st.expander("OpenAI API como alternativa opcional"):
+        with st.expander("Orçamento e provedores de IA"):
             assistant_ui.connection(user)
     st.subheader("Conector do Regulatory Affairs Manager no ChatGPT")
     if not user or not chatgpt_mcp.enabled():

@@ -11,7 +11,7 @@ from typing import Protocol
 import requests
 from cryptography.fernet import Fernet, InvalidToken
 
-from regulatory import auth, db, ui
+from regulatory import auth, budget, db, ui
 
 DEFAULT_MODEL = "gemini-3.1-flash-lite"
 FREE_MODELS = ("gemini-3.1-flash-lite", "gemini-3-flash-preview", "gemini-2.5-flash-lite", "gemini-2.5-flash")
@@ -68,6 +68,7 @@ class Provider(Protocol):
 
 class Gemini:
     def generate(self, model, key, prompt, inputs, schema=None):
+        budget.require_inference()
         if model not in FREE_MODELS:
             raise AIError("Selecione um dos modelos Gemini com faixa gratuita configurada.")
         parts = [{"text": prompt}]
@@ -109,10 +110,12 @@ PROVIDERS = {"gemini": Gemini()}
 
 
 def allowed(settings=None):
-    return not auth.production_mode() and (settings or config()).enabled
+    return budget.inference_allowed() and not auth.production_mode() and (settings or config()).enabled
 
 
 def run(prompt, inputs, *, consent, synthetic, purpose, actor_id=None, schema=None):
+    if not budget.inference_allowed():
+        raise AIError(budget.BLOCKED)
     if auth.production_mode():
         raise AIError("O Gemini gratuito está disponível no ambiente de demonstração.")
     if not consent or not synthetic:
@@ -144,6 +147,8 @@ def run(prompt, inputs, *, consent, synthetic, purpose, actor_id=None, schema=No
 
 
 def save_configuration(settings, raw_key, clear=False):
+    if (settings.enabled or raw_key) and not clear and not budget.inference_allowed():
+        raise AIError(budget.BLOCKED)
     with db.connect() as con:
         db.lock_write(con, "ai_usage")
         current = con.execute("SELECT value FROM settings WHERE key = 'ai_config'").fetchone()
@@ -167,6 +172,10 @@ def administration():
     import streamlit as st
 
     ui.heading("Configuração de inteligência artificial", "Controle a análise externa, a credencial e as cotas de utilização.")
+    if not budget.inference_allowed():
+        st.info(budget.BLOCKED)
+        st.link_button("Abrir Assistente Regulatório IA", "?pagina=assistente")
+        return
     st.info("No Gemini gratuito, o Google pode usar conteúdo e respostas para aprimorar seus produtos. "
             "A integração externa deste sistema está limitada a dados fictícios. Mantenha o projeto do Google sem faturamento.")
     if auth.production_mode():

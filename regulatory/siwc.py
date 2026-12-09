@@ -16,7 +16,7 @@ import jwt
 import requests
 from cryptography.fernet import InvalidToken
 
-from regulatory import auth, db
+from regulatory import auth, budget, db
 
 
 DEFAULT_ORIGIN = "https://regulatory-affairs-manager.onrender.com"
@@ -81,7 +81,7 @@ def client():
     if method not in {"none", "client_secret_basic"} or (method == "client_secret_basic" and not secret):
         return None
     return Client(base, client_id, method, secret if method == "client_secret_basic" else "",
-                  os.environ.get("RAM_SIWC_PLAN_ENABLED") == "1")
+                  budget.inference_allowed() and os.environ.get("RAM_SIWC_PLAN_ENABLED") == "1")
 
 
 def browser_token(value):

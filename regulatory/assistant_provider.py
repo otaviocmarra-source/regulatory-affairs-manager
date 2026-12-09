@@ -4,7 +4,7 @@ import json
 
 import requests
 
-from regulatory import ai, auth, db
+from regulatory import ai, auth, budget, db
 
 MODELS = ("gpt-5-mini", "gpt-4.1-mini", "gpt-4.1-nano")
 
@@ -23,6 +23,8 @@ def get():
 
 
 def save(actor, model, daily, monthly, secret, remove=False):
+    if not remove:
+        budget.require_inference()
     with db.connect() as con:
         db.lock_write(con, "assistant_openai")
         auth.validate_admin(con, actor)
@@ -50,6 +52,7 @@ def key_for(settings):
 
 
 def http(method, path, settings, payload=None):
+    budget.require_inference()
     try:
         result = requests.request(method, "https://api.openai.com/v1/" + path,
                                   headers={"Authorization": "Bearer " + key_for(settings)}, json=payload,
@@ -62,6 +65,7 @@ def http(method, path, settings, payload=None):
 
 
 def test_connection(actor):
+    budget.require_inference()
     with db.connect() as con:
         auth.validate_admin(con, actor)
     settings = get()
@@ -83,6 +87,7 @@ def operation_prompt(operations):
 
 def interpret(actor, text, operations):
     """Only a user-entered, explicitly authorized fictitious prompt is sent."""
+    budget.require_inference()
     if len(text) > 5000:
         raise ai.AIError("Reduza o texto fictício para no máximo 5.000 caracteres.")
     settings = get()

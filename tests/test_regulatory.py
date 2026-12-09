@@ -251,7 +251,8 @@ class LocalTests(unittest.TestCase):
             self.assertIsNone(auth.authenticate("adm_demo", "wrong secret"))
         self.assertIsNone(auth.authenticate("adm_demo", "senha de teste 42"))
 
-    def test_ai_disabled_and_confirmed_use_restricts_quota(self):
+    @patch("regulatory.budget.inference_allowed", return_value=True)
+    def test_ai_disabled_and_confirmed_use_restricts_quota(self, allowed):
         with self.assertRaises(ai.AIError):
             ai.run("Dados fictícios", [], consent=True, synthetic=True, purpose="Teste")
         ai.save_configuration(ai.Config(enabled=True, daily=1), "chave-de-teste-do-provedor")
@@ -370,14 +371,17 @@ class LocalTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("RAM_TEST_POSTGRES_URL"), "Banco PostgreSQL de testes indisponível.")
 class PostgresTests(unittest.TestCase):
-    def test_simultaneous_version_writes_survive_reinitialization(self):
+    def isolated_database(self):
         url = os.environ["RAM_TEST_POSTGRES_URL"]
         schema = f"test_ram_{uuid4().hex[:10]}"
         with psycopg.connect(url, autocommit=True) as con:
             con.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
         self.addCleanup(self.drop_schema, url, schema)
         address = urlsplit(url)
-        scoped = urlunsplit(address._replace(query=urlencode(parse_qsl(address.query) + [("options", f"-c search_path={schema}")], quote_via=quote)))
+        return urlunsplit(address._replace(query=urlencode(parse_qsl(address.query) + [("options", f"-c search_path={schema}")], quote_via=quote)))
+
+    def test_simultaneous_version_writes_survive_reinitialization(self):
+        scoped = self.isolated_database()
         with patch.dict(os.environ, {"RAM_DATABASE_URL": scoped, "RAM_DEPLOYMENT": ""}):
             db.initialize(demo=True)
             document = next(row for row in db.versions(1) if row["kind"] == "IFU")
@@ -396,6 +400,27 @@ class PostgresTests(unittest.TestCase):
             db.initialize(demo=True)
             revisions = [row["revision"] for row in db.versions(1) if row["document_id"] == document["document_id"]]
             self.assertEqual(revisions, [7, 6, 5, 4, 3, 2, 1])
+
+    def test_supervisor_draft_and_publications_persist_in_postgres(self):
+        from regulatory import form_config, page_config
+
+        scoped = self.isolated_database()
+        setup = "configuracao-ficticia-db-supervisor"
+        with patch.dict(os.environ, {"RAM_DATABASE_URL": scoped, "RAM_DEPLOYMENT": "", "RAM_SETUP_TOKEN": setup}):
+            db.initialize(demo=False)
+            auth.bootstrap(setup, "supervisor_ficticio", "Controle fictício", "senha fictícia de validação")
+            actor = auth.authenticate("supervisor_ficticio", "senha fictícia de validação")
+            draft = {"revision": 0, "values": {"title": "Portfólio fictício", "sections": {"registration": "Ficha de teste"}}}
+            page_config.save_draft(actor, "page:produtos", draft)
+            db.initialize(demo=False)
+            self.assertEqual(page_config.private_draft(actor, "page:produtos"), draft)
+            page_config.publish("produtos", 0, draft["values"], actor)
+            page_config.save_form("manufacturers", actor, {"revision": 0, "items": [], "titles": {"name": "Fabricante oficial *"},
+                                                                "order": ["name", "country"], "rules": {}})
+            db.initialize(demo=False)
+            self.assertEqual(page_config.published()["produtos"]["sections"], {"registration": "Ficha de teste"})
+            self.assertEqual(form_config.structure("manufacturers").order, ["name", "country"])
+            self.assertIsNone(page_config.private_draft(actor, "page:produtos"))
 
     @staticmethod
     def drop_schema(url, schema):

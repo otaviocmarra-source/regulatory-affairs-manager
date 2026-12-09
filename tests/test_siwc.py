@@ -221,7 +221,7 @@ class SignInWithChatGPTTests(unittest.TestCase):
         self.assertFalse(self.settings.plan_enabled)
         with self.assertRaises(siwc.SignInError):
             siwc.access_token(self.admin, self.settings)
-        with patch.dict(os.environ, {"RAM_SIWC_PLAN_ENABLED": "1"}):
+        with patch.dict(os.environ, {"RAM_SIWC_PLAN_ENABLED": "1"}), patch("regulatory.budget.inference_allowed", return_value=True):
             settings = siwc.client()
             headers = self.cookie_header(local=linked, origin=BASE)
             denied = asyncio.run(siwc_web.plan(request("POST", "/auth/openai/plan", {"credits_off": "no"}, headers=headers,
@@ -256,7 +256,8 @@ class SignInWithChatGPTTests(unittest.TestCase):
             self.assertIsNotNone(auth.resolve_session(linked))
             self.assertFalse(siwc.link_info(self.admin, settings)["plan"])
 
-    def test_plan_stream_requires_completion_and_does_not_use_api_key(self):
+    @patch("regulatory.budget.inference_allowed", return_value=True)
+    def test_plan_stream_requires_completion_and_does_not_use_api_key(self, allowed):
         def fake_stream(*types):
             data = [line for entry in types for line in (b"data: " + json.dumps(entry).encode(), b"")]
             return SimpleNamespace(headers={"content-type": "text/event-stream"}, iter_lines=lambda **_: iter(data))
@@ -279,3 +280,23 @@ class SignInWithChatGPTTests(unittest.TestCase):
             self.assertEqual(post.call_args.kwargs["headers"]["Authorization"], "Bearer oauth-ficticio")
             self.assertEqual((post.call_args.kwargs["json"]["store"], post.call_args.kwargs["json"]["stream"]), (False, True))
             self.assertEqual(db.rows("SELECT provider FROM ai_usage")[0]["provider"], "chatgpt_plan")
+
+    def test_zero_budget_blocks_provider_paths_with_credentials_and_environment_switches(self):
+        from regulatory import ai, assistant_provider
+        with patch.dict(os.environ, {"RAM_SIWC_PLAN_ENABLED": "1", "RAM_GEMINI_KEY": "teste"}), \
+                patch("requests.post") as send, patch("requests.request") as request_api:
+            self.assertFalse(siwc.client().plan_enabled)
+            self.assertFalse(ai.allowed(ai.Config(enabled=True)))
+            blocked = (
+                lambda: ai.run("teste", [], consent=True, synthetic=True, purpose="Teste"),
+                lambda: ai.Gemini().generate(ai.DEFAULT_MODEL, "teste", "teste", []),
+                lambda: assistant_provider.http("POST", "responses", assistant_provider.Settings(secret="teste")),
+                lambda: siwc_plan.run(self.admin, "modelo", "teste", purpose="Teste", consent=True, synthetic=True),
+                lambda: siwc_plan.catalog(self.admin),
+            )
+            for action in blocked:
+                with self.assertRaisesRegex(ValueError, r"R\$ 0,00"):
+                    action()
+            send.assert_not_called()
+            request_api.assert_not_called()
+            self.assertFalse(db.rows("SELECT provider FROM ai_usage"))
