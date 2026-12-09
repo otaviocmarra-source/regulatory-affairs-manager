@@ -130,10 +130,11 @@ def management(items, user):
             current = con.execute("SELECT mime, video, captions FROM training_assets WHERE slug = ?", (identifier,)).fetchone()
             if not delete and raw is None and (not item.get("bundled") and (not current or current["video"] is None)):
                 raise ValueError("Selecione um vídeo para reativar o item.")
+            saved_subtitles = text if text is not None else (current["captions"] if current and raw is None else "")
             values = (identifier, title or item.get("title", ""), description, json.dumps(roles), rank,
                       "" if delete else (mime or (current["mime"] if current else "")),
                       None if delete else (raw if raw is not None else (current["video"] if current else None)),
-                      "" if delete else (text if text is not None else (current["captions"] if current else "")),
+                      "" if delete else saved_subtitles,
                       int(delete), user.id if user else None, db.timestamp())
             con.execute(
                 """INSERT INTO training_assets(slug,title,description,roles,position,mime,video,captions,hidden,updated_by,updated_at)

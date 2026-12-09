@@ -92,9 +92,10 @@ def navigation():
                 st.button(label, key=f"nav_{route}", icon=f":material/{symbol}:",
                           width="stretch", type="primary" if current == route else "tertiary",
                           on_click=navigate, args=(route,))
-        render_html('<div class="ram-sidebar-footer"><span class="ram-dot"></span> &nbsp; Armazenamento local · v1.0</div>')
+        storage = "Banco compartilhado" if db.database_url() else "Armazenamento local"
+        render_html(f'<div class="ram-sidebar-footer"><span class="ram-dot"></span> &nbsp; {storage} · v1.0</div>')
     demo = db.rows("SELECT value FROM settings WHERE key = 'initialized'")[0]["value"].startswith("demo")
-    tag = "Ambiente demonstrativo" if demo else "Ambiente local"
+    tag = "Ambiente demonstrativo" if demo else ("Ambiente de produção" if db.database_url() else "Ambiente local")
     render_html(
         f'<div class="ram-top"><span>{icon("grid_view")} Área regulatória <span class="ram-sep">/</span>'
         f'<b>{h(NAV[current][0])}</b></span><span class="ram-env"><span class="ram-dot"></span>{h(tag)}</span></div>'
@@ -304,7 +305,7 @@ def dashboard():
     cards = (
         metric("Produtos cadastrados", len(products), f"{cls_iii} classe III · {cls_iv} classe IV", "inventory_2", "teal"),
         metric("Processos ativos", active, f"{review} em análise · {demands} em exigência", "account_balance", "blue"),
-        metric("Prazos a acompanhar", dates_count, "Exigências, CBPF e registros", "event_upcoming", "amber"),
+        metric("Prazos a acompanhar", dates_count, "Exigências, registros, CBPF e atividades", "event_upcoming", "amber"),
         metric("Divergências abertas", pending, "A revisar ou em tratamento", "policy", "red"),
     )
     render_html('<section class="ram-metrics">' + "".join(cards) + "</section>")
