@@ -43,6 +43,7 @@ def sheets(groups):
         for column, header in enumerate(columns.values(), 1):
             sheet.column_dimensions[get_column_letter(column)].width = max(19, min(47, len(header) + 12))
         for cell in sheet[1]:
+            cell.data_type = "s"
             cell.fill = PatternFill(fill_type="solid", fgColor="153A4B")
             cell.font = Font(bold=True, color="FFFFFF")
         sheet.freeze_panes = "A2"

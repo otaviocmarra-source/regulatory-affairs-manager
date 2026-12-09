@@ -55,6 +55,8 @@ async def login(request):
     cookie_name = auth.session_cookie_name()
     token = await run_in_threadpool(authenticate_browser, username, password, request.cookies.get(cookie_name))
     response = redirect(page, error=not token)
+    if token and not page:
+        response = RedirectResponse("/acompanhamento", status_code=303, headers={"Cache-Control": "no-store"})
     if token:
         response.set_cookie(
             cookie_name, token, path="/",

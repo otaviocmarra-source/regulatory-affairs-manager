@@ -4,6 +4,7 @@ import streamlit as st
 from starlette.routing import Route
 
 from regulatory import chatgpt_mcp, session_routes, siwc_web, visual_routes
+from regulatory.tracking import routes as tracking_routes
 
 def show_script_error(error):
     logging.getLogger(__name__).error("Falha ao executar o aplicativo", exc_info=error)
@@ -15,6 +16,7 @@ app = st.App(
     "regulatory/dashboard_app.py",
     on_script_error=show_script_error,
     routes=[
+        *tracking_routes.ROUTES,
         Route("/modo-supervisor", visual_routes.editor),
         Route("/modo-supervisor/assets/{name}", visual_routes.asset),
         Route("/api/supervisor/layout", visual_routes.configuration, methods=["GET", "POST"]),

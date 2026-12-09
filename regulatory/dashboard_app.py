@@ -36,6 +36,10 @@ except psycopg.Error as error:
     st.stop()
 
 user = accounts_ui.sign_in() if auth.enabled() else None
+if user and st.query_params.get("legado") != "1":
+    st.html('<a href="/acompanhamento" target="_self">Abrir acompanhamento regulatório</a>'
+            '<script>location.replace("/acompanhamento")</script>', unsafe_allow_javascript=True)
+    st.stop()
 forms_ui.ACTOR.set(user)
 ui.set_scope(None if user is None or user.can_admin else auth.product_grants(user.id))
 can_edit = user is None or user.can_edit

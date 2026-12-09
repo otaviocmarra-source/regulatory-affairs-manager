@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="pt-BR" translate="no">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Acompanhamento regulatório · Regulatory Affairs Manager</title>
+  <link rel="stylesheet" href="/acompanhamento/assets/tracker.css">
+  <script defer src="/acompanhamento/assets/tracker.js"></script>
+</head>
+<body>
+  <aside class="sidebar" id="sidebar" aria-label="Menu principal">
+    <a class="brand" href="/acompanhamento"><span class="brand-mark" aria-hidden="true">RA</span><span>Regulatory Affairs<br>Manager</span></a>
+    <nav id="navigation"></nav>
+    <div class="sidebar-foot">
+      <span id="account"></span>
+      <form method="post" action="/api/session/logout"><button type="submit" class="sign-out">Sair</button></form>
+    </div>
+  </aside>
+  <button type="button" class="menu-dismiss" id="menu-dismiss" aria-label="Fechar menu"></button>
+  <div class="application">
+    <header class="topbar">
+      <button type="button" class="menu-switch" id="menu" aria-expanded="false" aria-controls="sidebar" aria-label="Abrir menu">☰</button>
+      <span class="area-name">Assuntos Regulatórios</span>
+      <span class="top-sep" aria-hidden="true"></span><span id="breadcrumb"></span>
+      <button class="quiet" id="refresh" type="button">Atualizar</button>
+    </header>
+    <main id="main" aria-busy="true">
+      <div id="page-content"><p class="loading">Carregando acompanhamento…</p></div>
+    </main>
+  </div>
+  <div class="toast" id="notice" role="status" hidden></div>
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <header class="dialog-heading"><h2 id="dialog-title"></h2><button id="close-dialog" type="button" aria-label="Fechar">×</button></header>
+    <div id="dialog-content"></div>
+  </dialog>
+</body>
+</html>
