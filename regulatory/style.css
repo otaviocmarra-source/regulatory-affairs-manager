@@ -121,6 +121,17 @@
 .ram-table td:first-child {font-weight:640;color:#243d4d;}
 .ram-empty {color:#62798a;font-size:.82rem;margin:.8rem 0;}
 [data-testid="stForm"] {background:white;border-color:var(--ram-line);border-radius:12px;}
+[data-testid="stMainBlockContainer"] [data-baseweb="input"],
+[data-testid="stMainBlockContainer"] [data-baseweb="textarea"],
+[data-testid="stMainBlockContainer"] [data-baseweb="select"] > div {
+    border:1px solid #cbd7e1; border-radius:8px; background:#fff;
+}
+[data-testid="stMainBlockContainer"] [data-baseweb="input"]:focus-within,
+[data-testid="stMainBlockContainer"] [data-baseweb="textarea"]:focus-within,
+[data-testid="stMainBlockContainer"] [data-baseweb="select"] > div:focus-within {
+    border-color:#187f75; box-shadow:0 0 0 2px #187f7526;
+}
+[data-testid="stWidgetLabel"] p {font-size:.86rem; font-weight:620; color:var(--ram-ink);}
 [data-testid="stBaseButton-primary"] {font-weight:675;}
 [data-testid="stExpander"] details {border-color:var(--ram-line);border-radius:10px;background:white;}
 [data-testid="stTabs"] button {font-weight:620;}
