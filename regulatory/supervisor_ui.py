@@ -36,14 +36,19 @@ def diagnostics():
                 if category not in form_config.LAYOUTS:
                     seen.add(norm)
                 if cause:
-                    findings.append({"module": name, "field": title, "cause": cause})
+                    route = next((page for page, modules in page_config.FORM_ROUTES.items() if module in modules), "configuracoes")
+                    findings.append({"module": name, "field": title, "cause": cause, "route": route, "edit": True})
             for obsolete in layout.titles.keys() - form_config.BUILTINS[module]:
-                findings.append({"module": name, "field": obsolete, "cause": "Identificador sem campo de origem. Restaure uma versão compatível."})
-        for table, source, label in (("manufacturers", "Produtos", "Fabricante legal"), ("processes", "Exigências", "Processo"),
-                                     ("products", "Projetos e processos", "Produto"), ("projects", "Atividades", "Projeto")):
+                findings.append({"module": name, "field": obsolete, "cause": "Identificador sem campo de origem. Restaure uma versão compatível.",
+                                 "route": "configuracoes", "edit": False})
+        for table, source, label, route in (("manufacturers", "Produtos", "Fabricante legal", "produtos"),
+                                            ("processes", "Exigências", "Processo", "processos"),
+                                            ("products", "Projetos e processos", "Produto", "produtos"),
+                                            ("projects", "Atividades", "Projeto", "projetos")):
             if not con.execute(f"""SELECT 1 FROM {table} t WHERE NOT EXISTS
                                      (SELECT 1 FROM removed_records r WHERE r.entity=? AND r.record_id=t.id) LIMIT 1""", (table,)).fetchone():
-                findings.append({"module": source, "field": label, "cause": "O cadastro de origem está vazio. Use o atalho do formulário ou salve um rascunho onde disponível."})
+                findings.append({"module": source, "field": label, "cause": "O cadastro de origem está vazio. Abra o módulo de origem para preencher os dados.",
+                                 "route": route, "edit": False})
     return findings
 
 
@@ -51,7 +56,8 @@ def page(user):
     with db.connect() as con:
         auth.validate_admin(con, user)
     ui.heading("Painel de Supervisor", "Personalize páginas, revise bloqueios de cadastro e gerencie a administração da plataforma.")
-    editor, issues, access, history = st.tabs(["Editor visual e formulários", "Diagnóstico do Sistema", "Acessos e integrações", "Histórico de alterações"])
+    editor, issues, access, history = ui.tab_group(["Editor visual e formulários", "Diagnóstico do Sistema", "Acessos e integrações",
+                                                   "Histórico de alterações"], key="supervisor_tab")
     with editor:
         routes = tuple(route for route in ui.NAV if route != "supervisor")
         route = st.selectbox("Página para editar", routes, format_func=ui.page_name)
@@ -60,8 +66,18 @@ def page(user):
         st.link_button("Atributos ANVISA e cadastros mestres", "?pagina=configuracoes&settings_tabs=Gest%C3%A3o+de+Atributos+e+Cadastros+Mestres")
         st.link_button("Editar com o Assistente Regulatório", "?pagina=assistente&origem=supervisor")
     with issues:
-        ui.table(diagnostics(), {"module": "Módulo", "field": "Campo", "cause": "Causa e ação sugerida"},
-                 "Nenhum bloqueio conhecido nas estruturas publicadas.")
+        if issues.open:
+            findings = diagnostics()
+            if not findings:
+                st.info("Nenhum bloqueio conhecido nas estruturas publicadas.")
+            for item in findings:
+                with st.container(border=True):
+                    st.text(f'{item["module"]} · {item["field"]}')
+                    st.caption(item["cause"])
+                    params = {"pagina": item["route"]}
+                    if item["edit"]:
+                        params.update(editar="1", page_editor_tab="Campos e organização do formulário")
+                    st.link_button("Abrir para corrigir", "?" + urlencode(params))
         st.write("Permissão da sessão · Administrador confirmada no banco")
         st.write("Integração MCP · " + ("Disponível" if chatgpt_mcp.enabled() else "Aguardando configuração"))
         st.write("Sign in with ChatGPT · " + ("Cliente configurado" if siwc.client() else "Aguardando Client ID habilitado"))
