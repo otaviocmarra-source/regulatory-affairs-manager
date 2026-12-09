@@ -89,6 +89,16 @@ def new_analysis(user):
                 else:
                     # Process notes may contain information outside the approved test uploads.
                     points, limitations, engine_name = review.ai_review(mode, instruction, sources, "", consent, user.id if user else None)
+                if prior:
+                    history_rows = db.rows(
+                        "SELECT summary, status FROM analysis_points WHERE run_id = ? ORDER BY id", (prior["id"],)
+                    )
+                    seen = {row["summary"]: row["status"] for row in history_rows}
+                    repeated = sum(point.summary in seen for point in points)
+                    limitations.append(
+                        f"Reanálise da execução #{prior['id']}. {repeated} apontamento(s) repetem a descrição anterior. "
+                        "Consulte as evidências novas antes de encerrar os itens."
+                    )
                 created = review.save_run(ident, mode, instruction, sources, limitations, engine_name,
                                           user.id if user else None, analyst, points, prior["id"] if prior else None,
                                           process["id"] if process else None)
@@ -164,11 +174,12 @@ def show_point(point, can_review, user):
         with st.form(f'point_review_{point["id"]}'):
             status = ui.select_value("Decisão", list(review.STATES), point, "status")
             classification = ui.select_value("Criticidade revisada", list(review.CATEGORIES), point, "classification")
+            nature = ui.select_value("Natureza da conclusão", list(review.NATURES), point, "nature")
             name = st.text_input("Responsável *", user.name if user else point["reviewer"], disabled=bool(user), max_chars=140)
             notes = st.text_area("Justificativa técnica *", point["justification_review"], max_chars=3000)
             if st.form_submit_button("Registrar decisão", type="primary"):
                 try:
-                    review.review_point(point["id"], status, user.id if user else None, name, notes, classification=classification)
+                    review.review_point(point["id"], status, user.id if user else None, name, notes, classification=classification, nature=nature)
                 except ValueError as exc:
                     st.error(str(exc))
                 else:

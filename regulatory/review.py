@@ -308,7 +308,8 @@ def ai_review(mode, instruction, sources, requirements_context, consent, actor_i
         if not words["summary"].strip() or not words["justification"].strip():
             ignored += 1
             continue
-        points.append(Point(raw["classification"], raw["nature"], **words, norm=base, evidence=citations))
+        nature = "Suspeita de inconsistência" if raw["nature"] == "Inconsistência comprovada" else raw["nature"]
+        points.append(Point(raw["classification"], nature, **words, norm=base, evidence=citations))
     if ignored:
         limitations.append(f"{ignored} proposta(s) da IA foram descartadas por falta de rastreabilidade suficiente.")
     limitations.append("Traduções, leitura visual e justificativas do modelo são propostas para revisão humana.")
@@ -361,23 +362,28 @@ def report_row(point):
     }
 
 
-def review_point(point_id, status, actor_id, name, notes, *, classification=None):
+def review_point(point_id, status, actor_id, name, notes, *, classification=None, nature=None):
     if status not in STATES or not name.strip() or not notes.strip():
         raise ValueError("Informe a situação, o responsável e a justificativa.")
     if classification is not None and classification not in CATEGORIES:
         raise ValueError("A classificação é inválida.")
+    if nature is not None and nature not in NATURES:
+        raise ValueError("A natureza da conclusão é inválida.")
     with db.connect() as con:
         db.lock_write(con, f"point:{point_id}")
-        current = con.execute("SELECT classification FROM analysis_points WHERE id = ?", (point_id,)).fetchone()
+        current = con.execute("SELECT classification, nature, norm FROM analysis_points WHERE id = ?", (point_id,)).fetchone()
         if not current:
             raise ValueError("Apontamento indisponível.")
         category = classification or current["classification"]
+        nature = nature or current["nature"]
+        if nature == "Obrigação normativa" and not current["norm"]:
+            raise ValueError("Uma obrigação normativa precisa de fundamento oficial vinculado à análise.")
         con.execute(
             """UPDATE analysis_points SET status = ?, reviewer = ?, justification_review = ?,
-               reviewed_at = ?, classification = ? WHERE id = ?""",
-            (status, name.strip(), notes.strip(), db.timestamp(), category, point_id),
+               reviewed_at = ?, classification = ?, nature = ? WHERE id = ?""",
+            (status, name.strip(), notes.strip(), db.timestamp(), category, nature, point_id),
         )
         con.execute(
             "INSERT INTO analysis_events(point_id, action, author_id, author, notes, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (point_id, f"{status} · {category}", actor_id, name.strip(), notes.strip(), db.timestamp()),
+            (point_id, f"{status} · {category} · {nature}", actor_id, name.strip(), notes.strip(), db.timestamp()),
         )

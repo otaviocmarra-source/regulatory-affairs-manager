@@ -3,7 +3,7 @@ from pathlib import Path
 
 import streamlit as st
 
-from regulatory import db, lifecycle, lifecycle_ui, ocr, ui
+from regulatory import auth, db, lifecycle, lifecycle_ui, ocr, ui
 from regulatory.comparison import LocalComparison, Source
 from regulatory.documents import COMPARABLE_KINDS, KINDS, MIME, extract
 from regulatory.templates import CHAPTERS, CHECK_STATUS, RDC_751, add_default_chapters
@@ -15,7 +15,10 @@ def documents(can_edit, account_name):
     if not product:
         return
     available = db.versions(product["id"])
-    if can_edit:
+    can_upload = can_edit and (not auth.production_mode() or lifecycle.company_uploads_authorized())
+    if can_edit and not can_upload:
+        st.info("O ambiente aguarda a autorização da empresa para receber documentos reais.")
+    if can_upload:
         with st.expander("Carregar vários arquivos", expanded=False):
             with st.form(f'batch_{product["id"]}'):
                 batch_kind = st.selectbox("Tipo para os arquivos deste lote", KINDS)
