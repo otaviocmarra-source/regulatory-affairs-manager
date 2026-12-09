@@ -83,3 +83,13 @@ class FormConfigTests(unittest.TestCase):
             forms.publish("processes", [criterion | {"display": "não existe"}], {}, 1, None)
         with self.assertRaisesRegex(ValueError, "ordem"):
             forms.publish("processes", [criterion], {}, 1, None, order=["secret"])
+
+    def test_linked_reports_use_published_labels_without_merging_columns(self):
+        from regulatory.reports_ui import report_groups
+
+        forms.publish("products", [], {"name": "Identificação *", "code": "Identificação"}, 0, None)
+        columns, rows = report_groups(["Produtos"], None)["Produtos"]
+        self.assertEqual(columns["code"], "Identificação")
+        self.assertEqual(columns["name"], "Identificação · Produto")
+        self.assertEqual(len(columns), len(set(columns.values())))
+        self.assertEqual(rows, [])

@@ -55,7 +55,18 @@ def published_columns(name, columns):
     if not module:
         return columns
     titles = form_config.structure(module).titles
-    return {field: titles.get(field, title).removesuffix(" *") for field, title in columns.items()}
+    result, seen = {}, set()
+    for field, title in columns.items():
+        label = titles.get(field, title).removesuffix(" *")
+        if label.casefold() in seen:
+            base = f"{label} · {title}"
+            label, number = base, 2
+            while label.casefold() in seen:
+                label = f"{base} ({number})"
+                number += 1
+        result[field] = label
+        seen.add(label.casefold())
+    return result
 
 
 def report_groups(selections, product_id):
