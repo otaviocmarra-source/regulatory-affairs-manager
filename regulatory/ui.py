@@ -177,7 +177,7 @@ def draft_text(label, key, value="", *, multiline=True, **kwargs):
 
 def edit_picker(records, formatter, key, create="Novo cadastro"):
     mapping = {record["id"]: record for record in records}
-    ident = st.selectbox("Registro a editar", [None, *mapping], key=key,
+    ident = st.selectbox("Selecionar cadastro para edição", [None, *mapping], key=key,
                          format_func=lambda value: create if value is None else formatter(mapping[value]))
     return mapping.get(ident, {})
 

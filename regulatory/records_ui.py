@@ -79,24 +79,24 @@ def products(can_edit, admin, account_name):
                         current = ui.record_picker("Produto a editar", products, lambda r: f'{r["code"]} · {r["name"]}', "product_edit")
                     valid_makers = makers if admin else [m for m in makers if m["id"] == current["manufacturer_id"]]
                     record_form("products", current, (
-                        field("code", "Código interno *"), field("name", "Nome do produto *"),
+                        field("code", "Código interno *"), field("name", "Nome comercial do dispositivo *"),
                         field("risk_class", "Classe de risco *", "select", ["III", "IV"]),
                         field("category", "Categoria *"),
-                        field("manufacturer_id", "Fabricante *", "fk", (valid_makers, lambda r: r["name"])),
-                        field("status", "Status", "select", PRODUCT_STATUS), field("owner", "Responsável"),
+                        field("manufacturer_id", "Fabricante legal *", "fk", (valid_makers, lambda r: r["name"])),
+                        field("status", "Situação interna", "select", PRODUCT_STATUS), field("owner", "Responsável"),
                         field("notes", "Observações", "area"),
                     ), "product", ("code", "name", "category", "manufacturer_id"))
         if admin:
             lifecycle_ui.removal("products", products, "Excluir produto", actor=account_name)
     with manufacturers_tab:
-        ui.table(makers, {"name": "Fabricante", "country": "País", "identifier": "Identificador",
+        ui.table(makers, {"name": "Razão social do fabricante", "country": "País", "identifier": "Identificador",
                          "site": "Unidade fabril", "contact": "Contato", "notes": "Observações"})
         if admin:
             with st.expander("Cadastrar ou editar fabricante", expanded=not makers):
                 current = ui.edit_picker(makers, lambda r: r["name"], "manufacturer_edit")
                 record_form("manufacturers", current, (
-                    field("name", "Nome do fabricante *"), field("country", "País *"),
-                    field("identifier", "CNPJ ou identificador"), field("site", "Endereço ou unidade fabril"),
+                    field("name", "Razão social do fabricante *"), field("country", "País *"),
+                    field("identifier", "CNPJ ou identificador"), field("site", "Endereço da unidade fabril"),
                     field("contact", "Contato"), field("notes", "Observações", "area"),
                 ), "manufacturer", ("name", "country"))
             lifecycle_ui.removal("manufacturers", makers, "Excluir fabricante", actor=account_name)
